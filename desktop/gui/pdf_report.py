@@ -62,6 +62,18 @@ def _grade_color(grade: str):
     return GRADE_COLORS.get(grade, GREY)
 
 
+def _telemetry_evidence(readings: list[dict]) -> dict:
+    """Summarize persisted reading qualification for a reproducible report."""
+    return {
+        "sample_count": len(readings),
+        "crc_valid_count": sum(row.get("crc_valid") == 1 for row in readings),
+        "source_valid_count": sum(row.get("source_valid") == 1 for row in readings),
+        "quality_labels": tuple(sorted({
+            row["source_quality"] for row in readings if row.get("source_quality")
+        })),
+    }
+
+
 def generate_pdf(battery_id: int,
                  test_id: int,
                  output_path: Optional[str] = None) -> Optional[str]:
@@ -92,6 +104,7 @@ def generate_pdf(battery_id: int,
     test  = next((t for t in tests if t["test_id"] == test_id), None)
     if not test:
         return None
+    readings = get_readings(test_id)
 
     # AI result (if available)
     try:
@@ -223,7 +236,7 @@ def generate_pdf(battery_id: int,
          "Test Date",          (test.get("started_at") or "?")[:10]],
         ["Measured Capacity",  f"{cap_ah:.2f} Ah" if cap_ah else "—",
          "Measured Energy",    f"{eng_wh:.1f} Wh" if eng_wh else "—"],
-        ["Estimated SOH",      f"{soh:.0f}%  ({uncertainty})" if soh else "—",
+        ["Estimated SOH",      f"{soh:.0f}%  ({uncertainty})" if soh is not None else "UNAVAILABLE",
          "Reliability Score",  f"{score} / 100"],
         ["Grade",              grade,
          "Recommendation",     rec],
@@ -258,6 +271,26 @@ def generate_pdf(battery_id: int,
         ("PADDING",    (0,0), (-1,-1), 5),
     ]))
     story.append(rt)
+    story.append(sp(12))
+
+    # ── Telemetry evidence ───────────────────────────────────────────
+    evidence = _telemetry_evidence(readings)
+    quality_status = test.get("measurement_quality") or "UNAVAILABLE"
+    labels = ", ".join(evidence["quality_labels"]) or "UNAVAILABLE"
+    story.append(h2("Telemetry Evidence"))
+    story.append(sp(4))
+    evidence_table = Table([
+        ["Measurement quality", quality_status, "Calibration", test.get("calibration_id") or "UNAVAILABLE"],
+        ["Persisted readings", str(evidence["sample_count"]), "CRC-valid readings", str(evidence["crc_valid_count"])],
+        ["Source-valid readings", str(evidence["source_valid_count"]), "Reading labels", labels],
+    ], colWidths=[1.5*inch, 1.8*inch, 1.5*inch, 1.8*inch])
+    evidence_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e5e7eb")),
+        ("BACKGROUND", (0, 0), (0, -1), LGREY),
+        ("BACKGROUND", (2, 0), (2, -1), LGREY),
+        ("PADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(evidence_table)
     story.append(sp(12))
 
     # ── Second-life recommendation ─────────────────────────────────────

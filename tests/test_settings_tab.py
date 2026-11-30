@@ -63,6 +63,19 @@ class TestSettingsTab(unittest.TestCase):
         self.assertIn("NOT AVAILABLE", [r[3] for r in rows])
         self.assertEqual(q.status, quality.REVIEW)
 
+    def test_restart_reconciles_open_test_without_inventing_results(self):
+        bid, _ = self.dbm.create_battery(source_type="fleet", model="restart-test")
+        tid = self.dbm.start_test(bid)
+
+        interrupted = self.dbm.reconcile_open_tests()
+
+        self.assertEqual(interrupted, [tid])
+        row = self.dbm.get_tests_for_battery(bid)[0]
+        self.assertIsNotNone(row["ended_at"])
+        self.assertIsNone(row["capacity_ah"])
+        self.assertIsNone(row["soh_percent"])
+        self.assertIn("restart", row["notes"].lower())
+
     def test_main_window_has_settings_tab(self):
         from gui.main_window import MainWindow
         w = MainWindow()

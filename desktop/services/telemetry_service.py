@@ -232,13 +232,20 @@ class TelemetryService:
             # reason to discard otherwise valid terminal measurements.
             quality=TelemetryQuality.INVALID
             if continuity_events or status & SS_TIME_JUMP else TelemetryQuality.VALID,
-            mcu_charge_ah=(sample.q_mcu_uah / 1e6
-                           if counters_valid and sample.q_mcu_uah is not None else None),
-            mcu_energy_wh=(sample.e_mcu_uwh / 1e6
-                           if counters_valid and sample.e_mcu_uwh is not None else None),
         )
         if base.crc_valid and not status & SS_TIME_JUMP:
             envelope = self._qualify_order(envelope, continuity_events, track_freshness=True)
+            # Device totals are evidence only when the terminal sample and
+            # stream order are both qualified.  Keeping counters on a
+            # sequence-gap envelope would make a lost interval look measured.
+            if counters_valid and not continuity_events:
+                envelope = replace(
+                    envelope,
+                    mcu_charge_ah=(sample.q_mcu_uah / 1e6
+                                   if sample.q_mcu_uah is not None else None),
+                    mcu_energy_wh=(sample.e_mcu_uwh / 1e6
+                                   if sample.e_mcu_uwh is not None else None),
+                )
             for event in continuity_events:
                 if event not in events:
                     events.append(event)
@@ -261,6 +268,8 @@ class TelemetryService:
         events = []
         sensor_fault = (envelope.quality is TelemetryQuality.INVALID
                         and envelope.sensor_validity is SensorValidity.INVALID)
+        if envelope.hardware_state in FAULT_STATES:
+            events.append("hardware_fault")
         if not envelope.is_usable and envelope.crc_valid is not False and not sensor_fault:
             # Other bare boundaries lack the recorded event that explains their order.
             self.stats.reset_order()
@@ -283,8 +292,6 @@ class TelemetryService:
                     events.append("sensor_invalid")
                     envelope = replace(envelope, sensor_validity=SensorValidity.INVALID,
                                        quality=TelemetryQuality.INVALID)
-                if envelope.hardware_state in FAULT_STATES:
-                    events.append("hardware_fault")
                 envelope = self._qualify_order(envelope, events, track_freshness=False)
         if events:
             envelope = replace(envelope, quality=TelemetryQuality.INVALID)

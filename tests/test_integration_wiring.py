@@ -68,6 +68,51 @@ def test_dashboard_shows_fault_info_reason(qapp):
     assert "FAULT: E_STOP" in tab._telemetry_event_lbl.text()
 
 
+def test_dashboard_replay_estop_interrupts_active_run(qapp):
+    from gui.tabs.dashboard_tab import DashboardTab
+    from services.telemetry_service import TelemetryRecord
+
+    class FakeOrchestrator:
+        done = False
+
+        def __init__(self):
+            self.reasons = []
+
+        def abort(self, reason):
+            self.reasons.append(reason)
+
+    tab = DashboardTab()
+    tab._orch = FakeOrchestrator()
+    tab._last_run_frame_valid = True
+    envelope = TelemetryEnvelope(
+        received_time_s=1.0, hardware_state="E_STOP",
+        provenance=TelemetryProvenance.REPLAY,
+        quality=TelemetryQuality.INVALID,
+    )
+
+    tab.consume_record(TelemetryRecord(
+        envelope, events=("hardware_fault",), info_type="STATE", info_data=("E_STOP",),
+    ))
+
+    assert tab._orch.reasons == ["replayed E_STOP"]
+
+
+def test_pdf_telemetry_evidence_counts_only_qualified_readings():
+    from gui.pdf_report import _telemetry_evidence
+
+    evidence = _telemetry_evidence([
+        {"crc_valid": 1, "source_valid": 1, "source_quality": "VERIFIED_MEASURED"},
+        {"crc_valid": 0, "source_valid": 0, "source_quality": "STALE"},
+    ])
+
+    assert evidence == {
+        "sample_count": 2,
+        "crc_valid_count": 1,
+        "source_valid_count": 1,
+        "quality_labels": ("STALE", "VERIFIED_MEASURED"),
+    }
+
+
 def test_production_dashboard_accepts_crc_valid_real_frame(qapp):
     from gui.tabs.dashboard_tab import DashboardTab
     from services.protocol import encode_data_frame

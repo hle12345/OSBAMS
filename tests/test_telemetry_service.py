@@ -207,6 +207,23 @@ def test_sequence_and_device_tick_wrap_are_forward_progress(service_type):
     assert service.stats.time_reversals == 0
 
 
+def test_sequence_gap_withholds_device_counters(service_type):
+    service = service_type()
+    service.ingest_frame(encode_data_frame_v2(
+        1, 500, 40000, -900, -36000, 250,
+        q_mcu_uah=1000, e_mcu_uwh=40000,
+    ))
+    gap = service.ingest_frame(encode_data_frame_v2(
+        3, 1500, 40000, -900, -36000, 250,
+        q_mcu_uah=3000, e_mcu_uwh=120000,
+    ))
+
+    assert gap.events == ("sequence_gap",)
+    assert not gap.envelope.is_usable
+    assert gap.envelope.mcu_charge_ah is None
+    assert gap.envelope.mcu_energy_wh is None
+
+
 @pytest.mark.parametrize("flags", [1, 2, 4, 8, 1 << 30])
 def test_firmware_sensor_faults_keep_raw_values_but_block_estimates(service_type, flags):
     service = service_type()
@@ -228,6 +245,21 @@ def test_estop_state_is_visible_without_qualifying_sample(service_type):
     assert result.envelope.hardware_state == "E_STOP"
     assert result.envelope.sensor_validity is SensorValidity.VALID
     assert not result.envelope.is_usable
+
+
+def test_bare_estop_replay_preserves_hardware_boundary(service_type):
+    from desktop.services.telemetry_service import TelemetryRecord
+
+    envelope = TelemetryEnvelope(
+        sequence=1, device_time_s=1.0, received_time_s=2.0,
+        hardware_state="E_STOP", crc_valid=True,
+        provenance=TelemetryProvenance.REPLAY,
+        quality=TelemetryQuality.INVALID,
+    )
+    record = service_type(provenance=TelemetryProvenance.REPLAY).ingest_replay(envelope)
+
+    assert "hardware_fault" in record.events
+    assert record.breaks_continuity
 
 
 @pytest.mark.parametrize(("status", "usable", "charge", "energy"), [

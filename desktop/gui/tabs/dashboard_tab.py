@@ -742,6 +742,18 @@ class DashboardTab(QWidget):
     @Slot(object)
     def consume_record(self, record):
         """Render causal stream events separately from numeric measurements."""
+        info_state = getattr(record, "info_type", "") == "STATE"
+        info_state_value = tuple(getattr(record, "info_data", ()) or ())
+        replayed_estop = (
+            getattr(record.envelope, "hardware_state", None) == "E_STOP"
+            or (info_state and info_state_value and info_state_value[0] == "E_STOP")
+        )
+        if replayed_estop and self._orch is not None and not self._orch.done:
+            self._run_telemetry_continuous = False
+            self._last_run_frame_valid = False
+            self._orch.abort("replayed E_STOP")
+            if hasattr(self._orch, "phase"):
+                self._show_phase()
         if getattr(record, "info_type", ""):
             reason = ": ".join(str(item) for item in record.info_data)
             text = f"{record.info_type}: {reason}" if reason else record.info_type

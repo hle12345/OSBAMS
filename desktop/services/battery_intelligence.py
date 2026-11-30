@@ -177,6 +177,7 @@ class FuelGaugeEngine:
         self._legacy_provenance = None
         self._stream_epoch = 0
         self._order: Optional[tuple[Optional[int], float]] = None
+        self._timeline_s: Optional[float] = None
         self._telemetry_provenance: Optional[TelemetryProvenance] = None
         self._telemetry_quality: Optional[TelemetryQuality] = None
         self._telemetry_issue: Optional[str] = None
@@ -254,10 +255,21 @@ class FuelGaugeEngine:
         while self._history and self._history[0][0] < cutoff:
             self._history.popleft()
 
+    @staticmethod
+    def _forward_time_delta(previous_s: float, current_s: float) -> float:
+        """Return elapsed device time, including one accepted uint32 wrap."""
+        delta = current_s - previous_s
+        if delta >= 0:
+            return delta
+        wrapped = delta % _DEVICE_TIME_MODULUS_S
+        return wrapped if wrapped < _DEVICE_TIME_HALF_RANGE_S else delta
+
     def _recent_rate(self, mode: OperatingMode) -> Optional[float]:
         if mode is OperatingMode.REST or len(self._history) < 2:
             return None
-        now = self.last_sample.timestamp_s
+        now = self._timeline_s
+        if now is None:
+            return None
         cutoff = now - self.config.recent_window_s
         points = [p for p in self._history if p[0] >= cutoff]
         if len(points) < 2:
@@ -309,6 +321,7 @@ class FuelGaugeEngine:
         self._continuity_lost |= self._order is not None or self.last_sample is not None
         self.last_sample = None
         self.last_power_w = None
+        self._timeline_s = None
         self._power_measured = False
         self.last_mode = OperatingMode.UNKNOWN
         self.rest_elapsed_s = 0.0
@@ -432,7 +445,12 @@ class FuelGaugeEngine:
         dt: Optional[float] = None
         integrate = previous is not None
         if previous is not None:
-            dt = float(sample.timestamp_s) - float(previous.timestamp_s)
+            dt = self._forward_time_delta(float(previous.timestamp_s), float(sample.timestamp_s))
+
+        if integrate and self._timeline_s is not None and dt is not None:
+            timeline_s = self._timeline_s + dt
+        else:
+            timeline_s = float(sample.timestamp_s)
 
         if integrate and dt is not None:
             avg_i = (previous.current_a + sample.current_a) / 2.0
@@ -467,15 +485,16 @@ class FuelGaugeEngine:
             self._history.clear()
             self.rest_elapsed_s = 0.0
             self.rest_voltage_stable = None
-        self._history.append((sample.timestamp_s, sample.voltage_v,
+        self._timeline_s = timeline_s
+        self._history.append((timeline_s, sample.voltage_v,
                               sample.current_a, power_w))
-        self._trim_history(sample.timestamp_s)
+        self._trim_history(timeline_s)
 
         if mode is OperatingMode.REST:
             if previous_mode is OperatingMode.REST and dt is not None and integrate:
                 self.rest_elapsed_s += dt
             rest_points = [p for p in self._history
-                           if sample.timestamp_s - p[0] <= self.config.rest_stability_window_s]
+                           if timeline_s - p[0] <= self.config.rest_stability_window_s]
             if len(rest_points) >= 2 and self.rest_elapsed_s >= self.config.rest_stability_window_s:
                 volts = [p[1] for p in rest_points]
                 self.rest_voltage_stable = max(volts) - min(volts) <= self.config.rest_stability_spread_v

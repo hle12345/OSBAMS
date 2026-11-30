@@ -166,6 +166,17 @@ def test_source_switch_never_reuses_pack_history():
     assert "TELEMETRY_SOURCE_CHANGED" in simulated.quality_events
 
 
+def test_device_tick_wrap_integrates_one_forward_interval():
+    engine = gauge()
+    wrap_start = (1 << 32) / 1000.0 - 0.296
+    engine.ingest(envelope(0xFFFFFFFF, wrap_start, 2.0))
+
+    wrapped = engine.ingest(envelope(0, 0.5, 2.0))
+
+    assert wrapped.elapsed_s == pytest.approx(0.796)
+    assert wrapped.discharged_ah == pytest.approx(2.0 * 0.796 / 3600.0)
+
+
 @pytest.mark.parametrize("changes", [
     {"quality": TelemetryQuality.STALE}, {"crc_valid": False},
     {"sequence": None}, {"battery_id": "OTHER"},

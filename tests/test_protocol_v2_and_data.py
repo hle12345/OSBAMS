@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.join(ROOT, "desktop"))
 
 from services import calibration as cal
 from services import capacity_validation as cv
+from services import charge_integration as ci
 from services import protocol_v2 as p2
 
 
@@ -94,6 +95,32 @@ class TestCapacityValidation(unittest.TestCase):
         r = self._run(_frames(), c)
         self.assertEqual(r.status, "OK")                        # agreement uses RAW Pi samples
         self.assertAlmostEqual(r.calibrated_pi_ah / r.ah["Pi"], 1.02, places=3)
+
+    def test_invalid_sensor_sample_breaks_pi_integration_segment(self):
+        good0 = p2.parse_any(p2.encode_data_frame_v2(
+            0, 0, 40000, 3000, 120000, 250, v_adc_mv=40010, sensor_status=0,
+        )).sample
+        invalid = p2.parse_any(p2.encode_data_frame_v2(
+            1, 1000, 40000, 3000, 120000, 250, v_adc_mv=40010, sensor_status=1,
+        )).sample
+        good2 = p2.parse_any(p2.encode_data_frame_v2(
+            2, 2000, 40000, 3000, 120000, 250, v_adc_mv=40010, sensor_status=0,
+        )).sample
+        tracker = cv.AccumulatorTracker()
+        for sample in (good0, invalid, good2):
+            tracker.add(sample)
+
+        result = tracker.summary(gap_s=5.0)
+        assert result.pi_raw.ah == 0
+        assert result.pi_raw.wh == 0
+        assert cv.validate(result).status == cv.WARNING
+
+    def test_long_gap_is_not_integrated(self):
+        result = ci.integrate([(0, 40, 3), (1, 40, 3), (20, 40, 3)], gap_s=5)
+
+        assert result.ah == 3 / 3600
+        assert result.wh == 120 / 3600
+        assert result.long_gaps == 1
 
 
 class TestPassportAndDataset(unittest.TestCase):

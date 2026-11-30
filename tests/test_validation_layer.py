@@ -61,9 +61,10 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(r.n_samples, 5)
         self.assertAlmostEqual(r.max_gap_s, 7.6)
 
-    def test_ramp_is_trapezoidal_and_gaps_counted(self):
+    def test_long_gap_is_counted_but_not_integrated(self):
         r = ci.integrate([(0.0, 40.0, 0.0), (10.0, 40.0, 10.0)], gap_s=5.0)
-        self.assertAlmostEqual(r.ah, 0.5 * 10.0 * 10.0 / 3600.0)
+        self.assertEqual(r.ah, 0.0)
+        self.assertEqual(r.wh, 0.0)
         self.assertEqual(r.long_gaps, 1)
         with self.assertRaises(ValueError):
             ci.integrate([(1.0, 40, 1), (0.5, 40, 1)])

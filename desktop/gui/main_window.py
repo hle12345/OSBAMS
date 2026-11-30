@@ -42,11 +42,11 @@ else:
     from gui.tabs.analytics_tab import AnalyticsTab
     from gui.tabs.settings_tab  import SettingsTab
 if __package__ == "desktop.gui":
-    from ..db.database import init_db
+    from ..db.database import init_db, reconcile_open_tests
     from ..db.migrations import migrate
     from ..config import APP_NAME, APP_FULL, VISION, APP_VERSION
 else:
-    from db.database import init_db
+    from db.database import init_db, reconcile_open_tests
     from db.migrations import migrate
     from config import APP_NAME, APP_FULL, VISION, APP_VERSION
 if __package__ == "desktop.gui":
@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         init_db()
         migrate()
+        self.interrupted_test_ids = reconcile_open_tests()
 
         self.setWindowTitle(
             f"OSBAMS v{APP_VERSION}  —  Open Battery Engineering Platform")
@@ -96,6 +97,10 @@ class MainWindow(QMainWindow):
         self.status.showMessage(
             "OSBAMS — Register a battery asset to begin, or open Analytics to view fleet status.")
         self._start_telemetry_reader()
+        if self.interrupted_test_ids:
+            self.status.showMessage(
+                f"Recovered {len(self.interrupted_test_ids)} incomplete test session(s); "
+                "results remain unavailable until a fresh qualified run.")
 
     def _start_telemetry_reader(self) -> None:
         """Start the sole real STM32 reader when an explicit port is configured."""

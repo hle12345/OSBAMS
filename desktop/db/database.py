@@ -333,6 +333,30 @@ def start_test(battery_id: int, test_type: str = "discharge") -> int:
     return test_id
 
 
+def reconcile_open_tests(reason: str = "application restart") -> list[int]:
+    """Close orphaned test sessions without inventing measurements or health.
+
+    A process restart cannot restore the estimator's continuity guarantees from
+    a partially persisted GUI session.  Marking the session interrupted keeps
+    the database internally consistent and forces the next run to start with a
+    fresh qualified telemetry stream.
+    """
+    stamp = datetime.now().isoformat()
+    note = f"INTERRUPTED: {reason}; no completion evidence recorded"
+    with closing(get_connection()) as conn, conn:
+        rows = conn.execute(
+            "SELECT test_id, notes FROM tests WHERE ended_at IS NULL ORDER BY test_id"
+        ).fetchall()
+        for row in rows:
+            previous = row["notes"]
+            combined = f"{previous} | {note}" if previous else note
+            conn.execute(
+                "UPDATE tests SET ended_at=?, notes=? WHERE test_id=?",
+                (stamp, combined, row["test_id"]),
+            )
+    return [row["test_id"] for row in rows]
+
+
 def end_test(test_id, capacity_ah, energy_wh, discharge_time_s,
              max_temp_c, soh_percent: float | None, reliability_score,
              grade, recommendation, notes=None, min_voltage_mv=None):

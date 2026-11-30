@@ -26,18 +26,26 @@ class Integration:
     n_samples: int
     duration_s: float
     max_gap_s: float
-    long_gaps: int            # intervals longer than the gap threshold (still integrated across)
+    long_gaps: int            # intervals longer than the gap threshold (excluded from totals)
 
 
-def integrate(samples: Iterable[tuple], gap_s: Optional[float] = None) -> Integration:
-    """samples: iterable of (t_s, voltage_v, current_a), in time order. Integrates |I| and |V*I|."""
+def integrate(samples: Iterable[tuple | None], gap_s: Optional[float] = None) -> Integration:
+    """Integrate qualified ``(t_s, voltage_v, current_a)`` samples.
+
+    ``None`` is an explicit continuity boundary.  Intervals longer than
+    ``gap_s`` are recorded as gaps but are not treated as measured energy.
+    """
     ah = wh = 0.0
     prev = None
     n = 0
     maxgap = 0.0
     long_gaps = 0
     t0 = tl = None
-    for t, v, i in samples:
+    for item in samples:
+        if item is None:
+            prev = None
+            continue
+        t, v, i = item
         n += 1
         if t0 is None:
             t0 = t
@@ -49,8 +57,9 @@ def integrate(samples: Iterable[tuple], gap_s: Optional[float] = None) -> Integr
             maxgap = max(maxgap, dt)
             if gap_s is not None and dt > gap_s:
                 long_gaps += 1
-            ah += 0.5 * (abs(i) + abs(prev[2])) * dt / 3600.0
-            wh += 0.5 * (abs(v * i) + abs(prev[1] * prev[2])) * dt / 3600.0
+            else:
+                ah += 0.5 * (abs(i) + abs(prev[2])) * dt / 3600.0
+                wh += 0.5 * (abs(v * i) + abs(prev[1] * prev[2])) * dt / 3600.0
         prev = (t, v, i)
     return Integration(ah=ah, wh=wh, n_samples=n, duration_s=0.0 if t0 is None else tl - t0,
                        max_gap_s=maxgap, long_gaps=long_gaps)
