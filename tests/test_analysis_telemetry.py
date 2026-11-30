@@ -607,6 +607,7 @@ def manual_setup(dashboard, monkeypatch, tmp_path, request):
                                      capacity_rated_ah=5.2)
     pack = dict(database.get_battery(bid), safety_status="OK", capacity_reference_ah=5.2,
                 capacity_reference_source="qualified discharge",
+                energy_reference_wh=187.0,
                 capacity_quality="VERIFIED_MEASURED", capacity_usable_ah=5.2,
                 soc_initial_source="KNOWN_ENDPOINT", soc_initial_pct=100)
     pack.update(getattr(request, "param", {}))

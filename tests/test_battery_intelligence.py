@@ -118,6 +118,29 @@ class TestFuelGauge(unittest.TestCase):
 
 
 class TestHealthAndEfficiency(unittest.TestCase):
+    def test_overall_soh_requires_valid_energy_reference(self):
+        engine = BatteryHealthEngine()
+        base = dict(
+            measured_capacity_ah=8.0,
+            reference_capacity_ah=10.0,
+            measured_discharge_energy_wh=160.0,
+            qualified_cycle=True,
+            measurement_quality=MeasurementQuality.VERIFIED,
+            temperature_c=25.0,
+            c_rate=0.2,
+            history_cycles=1,
+        )
+        self.assertIsNone(engine.evaluate(HealthEvidence(**base)).soh_pct)
+        self.assertIsNone(engine.evaluate(HealthEvidence(
+            **base, reference_energy_wh=0.0,
+        )).soh_pct)
+        qualified = engine.evaluate(HealthEvidence(
+            **base, reference_energy_wh=200.0,
+        ))
+        self.assertAlmostEqual(qualified.capacity_soh_pct, 80.0)
+        self.assertAlmostEqual(qualified.energy_soh_pct, 80.0)
+        self.assertAlmostEqual(qualified.soh_pct, 80.0)
+
     def test_health_soh_is_separate_from_soc_and_grade_is_gated(self):
         engine = BatteryHealthEngine()
         provisional = engine.evaluate(HealthEvidence(

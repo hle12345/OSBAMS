@@ -390,6 +390,51 @@ class TestDashboardWiring(unittest.TestCase):
         self.assertIsNone(tab._profile)
         self.assertIn("lithium-ion", tab.prompt_lbl.text().lower())
 
+    def test_completed_run_without_rated_energy_keeps_soh_unavailable(self):
+        """A measured run must not manufacture 100% SOH when the pack has no Wh reference."""
+        import gui.tabs.dashboard_tab as dt
+        from services.test_orchestrator import CapacityTest
+
+        bid, _ = self.dbm.create_battery(
+            source_type="fleet", brand="Ninebot", model="NO-ENERGY-REFERENCE", chemistry="NMC",
+            nominal_voltage=36.0, max_charge_voltage=42.0, cutoff_voltage=30.0,
+            capacity_rated_ah=5.2, energy_rated_wh=None)
+        tab = dt.DashboardTab()
+        tab.set_battery(bid, "no Wh reference")
+        tab._test_id = self.dbm.start_test(bid)
+        tab._samples = [(0.0, None), (60.0, None)]
+        tab._max_temp = 25.0
+        tab._v_min = 30.0
+        tab._orch = CapacityTest(NEB, Manual6060B())
+        tab._orch.phase = Phase.COMPLETE
+        tab._orch._ah = 4.2
+        tab._orch._wh = 150.0
+        tab._orch._duration = 60.0
+
+        tab._finalize_test()
+
+        row = self.dbm.get_tests_for_battery(bid)[0]
+        self.assertIsNone(row["soh_percent"])
+        self.assertEqual(tab._c_soh._val_lbl.text(), "—")
+        self.assertEqual(row["capacity_ah"], 4.2)
+        self.assertEqual(row["energy_wh"], 150.0)
+
+    def test_selecting_new_battery_clears_previous_soh_display(self):
+        """A new battery selection must not retain the prior pack's SOH card value."""
+        import gui.tabs.dashboard_tab as dt
+
+        new_bid, _ = self.dbm.create_battery(
+            source_type="fleet", brand="Ninebot", model="NEW-PACK", chemistry="NMC",
+            nominal_voltage=36.0, max_charge_voltage=42.0, cutoff_voltage=30.0,
+            capacity_rated_ah=5.2, energy_rated_wh=187.0)
+        tab = dt.DashboardTab()
+        tab.set_battery(self.bid, "previous pack")
+        tab._c_soh.set_value("88")
+        tab.set_battery(new_bid, "new pack")
+
+        self.assertEqual(tab._c_soh._val_lbl.text(), "—")
+        self.assertEqual(self.dbm.get_tests_for_battery(new_bid), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

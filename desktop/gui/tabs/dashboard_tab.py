@@ -450,6 +450,7 @@ class DashboardTab(QWidget):
             return
         if battery_id == self._battery_id:
             return
+        replacing_battery = self._battery_id is not None
         self._battery_id    = battery_id
         self._battery_label = label
         self._batt_label_lbl.setText(label)
@@ -463,6 +464,10 @@ class DashboardTab(QWidget):
             self.limit_panel.update_limit(cap.compute_permitted_current(None))
             self.prompt_lbl.setText(f"No test profile: {e}")
         self._configure_fuel_gauge()
+        if replacing_battery:
+            # An em dash is the explicit identity-boundary state: no estimate
+            # from the previous pack is valid for this newly selected pack.
+            self._c_soh.set_value("—")
         self.csv_btn.setEnabled(False)
 
     def telemetry_battery_id(self) -> str | None:
@@ -490,7 +495,16 @@ class DashboardTab(QWidget):
             initial_soc_source=batt.get("soc_initial_source"),
         )
         self._cycle_accounting.reset()
+        self._samples.clear()
         self._off_count = 0
+        self._off_confirmation_cfg = None
+        self._off_timeout_host_time = None
+        self._off_last_received = self._off_last_device_time = None
+        self._run_telemetry_continuous = False
+        self._run_stream = None
+        self._run_pack = None
+        self._full_start = False
+        self._test_id = None
         self._last_run_frame_valid = False
         self._last_gauge_snapshot = None
         self._plot_stream = None
@@ -627,7 +641,7 @@ class DashboardTab(QWidget):
         self.confirm_btn.setEnabled(ph is Phase.READY)
         self.limit_panel.update_live(self._orch)
 
-    def _finalize_test(self, *, verified_run: bool):
+    def _finalize_test(self, *, verified_run: bool = False):
         from gui.scoring import ScoringInputs, ScoringResult
         batt = get_battery(self._battery_id) or {}
         res = self._orch.results()
@@ -642,10 +656,11 @@ class DashboardTab(QWidget):
         sag_mv = int(round(res.initial_sag_v * 1000)) if res and res.initial_sag_v else 0
         cutoff = self._profile.cutoff_voltage_v if self._profile else 0.0
 
+        max_temp_c = res.max_temp_c if res.max_temp_c is not None else 25.0
         inputs = ScoringInputs(
             measured_ah    = ah,
             measured_wh    = wh,
-            max_temp_c     = max(res.max_temp_c, 25.0),
+            max_temp_c     = max(max_temp_c, 25.0),
             initial_voltage_sag_mv = max(0, sag_mv),
             voltage_cutoff_v = cutoff,
             rated_ah       = rated_ah,
@@ -653,19 +668,6 @@ class DashboardTab(QWidget):
             physical_score = phys,
         )
         result = ScoringResult.from_inputs(inputs)
-
-        end_test(
-            test_id           = self._test_id,
-            capacity_ah       = round(ah, 3),
-            energy_wh         = round(wh, 3),
-            discharge_time_s  = round(res.duration_s, 1),
-            max_temp_c        = res.max_temp_c,
-            soh_percent       = None,
-            reliability_score = result.total_score,
-            grade             = result.grade,
-            recommendation    = result.recommendation,
-            min_voltage_mv    = min(sample[1] for sample in self._samples),
-        )
 
         # The legacy score is an assessment aid, not a battery-health claim.
         # SOH is calculated only from explicit reference evidence and a
@@ -677,12 +679,12 @@ class DashboardTab(QWidget):
             reference_capacity_ah=reference_ah,
             measured_discharge_energy_wh=wh,
             reference_energy_wh=reference_wh,
-            temperature_c=res.max_temp_c,
+            temperature_c=max_temp_c,
             c_rate=(res.commanded_current_a / reference_ah)
             if res and res.commanded_current_a and reference_ah else None,
             qualified_cycle=bool(
                 batt.get("capacity_reference_source") and batt.get("safety_status") == "OK"
-                and self._full_start
+                and getattr(self, "_full_start", False)
                 and res.phase == Phase.COMPLETE.value
                 and res.stop_reason.startswith("profile cutoff ")
                 and res.v_end is not None and res.v_end <= cutoff
@@ -691,12 +693,36 @@ class DashboardTab(QWidget):
             if verified_run else MeasurementQuality.UNAVAILABLE,
             history_cycles=1,
         ))
-        if health.capacity_soh_pct is None or not health.grade_available:
-            self._clear_health()
+        # A health percentage requires both qualified capacity and energy
+        # references.  Measured Ah/Wh remain persisted independently.
+        soh_percent = health.soh_pct if health.grade_available else None
+        end_test(
+            test_id           = self._test_id,
+            capacity_ah       = round(ah, 3),
+            energy_wh         = round(wh, 3),
+            discharge_time_s  = round(res.duration_s, 1),
+            max_temp_c        = res.max_temp_c,
+            soh_percent       = soh_percent,
+            reliability_score = result.total_score,
+            grade             = result.grade,
+            recommendation    = result.recommendation,
+            min_voltage_mv    = min(
+                (sample[1] for sample in self._samples if sample[1] is not None),
+                default=None,
+            ),
+        )
+
+        if health.soh_pct is None or not health.grade_available:
+            has_energy_reference = (
+                isinstance(reference_wh, (int, float))
+                and math.isfinite(reference_wh)
+                and reference_wh > 0
+            )
+            self._clear_health(display_value="N/A" if has_energy_reference else "—")
         else:
-            self.gauge.set_health(round(health.capacity_soh_pct), health.health_grade,
-                                  "Capacity-based SOH from qualified evidence")
-            self._c_soh.set_value(f"{health.capacity_soh_pct:.1f}")
+            self.gauge.set_health(round(health.soh_pct), health.health_grade,
+                                  "SOH from qualified capacity and energy evidence")
+            self._c_soh.set_value(f"{health.soh_pct:.1f}")
 
         reasons = []
         bd = result.breakdown
@@ -831,9 +857,9 @@ class DashboardTab(QWidget):
                     and snapshot.telemetry_quality is TelemetryQuality.VALID
                     and snapshot.telemetry_provenance is TelemetryProvenance.REAL)
 
-    def _clear_health(self):
+    def _clear_health(self, *, display_value: str = "N/A"):
         self.gauge.set_health(None, "N/A", "Qualified reference cycle required")
-        self._c_soh.set_value("N/A")
+        self._c_soh.set_value(display_value)
 
     @staticmethod
     def _metric(value, spec: str, unit: str = "") -> str:

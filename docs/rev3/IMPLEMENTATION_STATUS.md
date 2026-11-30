@@ -18,7 +18,7 @@ qualified.
 | Irregular timing and stale telemetry | IMPLEMENTED / TESTED | gaps are excluded and quality events are retained |
 | Charge/discharge Ah and Wh | IMPLEMENTED / TESTED | signed current, zero-crossing split, separate totals |
 | Remaining time and C-rate | IMPLEMENTED / TESTED | only when qualified capacity and recent valid rate exist |
-| SOH calculation | IMPLEMENTED / TESTED | capacity-based result; grade gated on verified cycle evidence |
+| SOH calculation | IMPLEMENTED / TESTED | nullable overall result requires qualified capacity + energy references and a verified completed cycle; measured capacity remains independent |
 | Efficiency and loss accounting | IMPLEMENTED / TESTED | incomplete cycles remain provisional; losses are not called heat |
 | PySide6 dashboard integration | IMPLEMENTED / TESTED | measured values, provenance, C-rate, ETA, and no voltage-only SOC |
 | Telemetry provenance persistence | IMPLEMENTED / TESTED | raw protocol and derived-quality fields in `readings` |
@@ -27,13 +27,17 @@ qualified.
 | Real-port composition | IMPLEMENTED / TESTED | set `OSBAMS_SERIAL_PORT` explicitly; real frames are marked `REAL`, while replay/simulation remain visibly distinct |
 | Charge → rest → discharge → rest acceptance | IMPLEMENTED / TESTED | deterministic replay drives the integrated `TelemetryService` into `FuelGaugeEngine` with signed current, rest, Ah/Wh, and provenance assertions |
 | Firmware telemetry and host tests | IMPLEMENTED / TESTED | protocol fields, aligned v1 flag map, sensor validity, signed power, INA228 calibration/decoding, E-stop naming, default-off actuation gate, contactor fail-safe host behavior, and recovery tests |
+| Published audit handoff | RECEIVED / SELECTIVE | `Private@f705b854f0485882bcf54009c55e30a05b2a108b`; source findings were read without merging the audit branch |
 | Physical validation | BLOCKED | no physical STM32/battery/instrument evidence is available here |
 | Charger/load safety qualification | BLOCKED | existing Rev.2 instructions still prohibit release and automation |
 
 ## Verification run
 
-- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 400 passed.
-- `make -C Firmware/Tests run` — all 13 host firmware test binaries passed.
+- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 402 passed.
+- The two published SOH regressions pass unchanged in the integration suite:
+  missing energy reference leaves persisted/displayed SOH null, and selecting
+  a new battery clears the prior SOH card.
+- `make -C Firmware/Tests run` — all host firmware test binaries passed.
 - Offscreen `MainWindow` boot smoke — passed with no serial port configured;
   telemetry remains unavailable and actuation controls remain disabled.
 - Hardware validation — not performed.

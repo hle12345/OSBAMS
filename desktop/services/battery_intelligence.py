@@ -568,6 +568,17 @@ class HealthResult:
     grade_available: bool
     reasons: tuple[str, ...]
 
+    @property
+    def soh_pct(self) -> Optional[float]:
+        """Overall SOH only when both capacity and energy references exist.
+
+        Capacity retention remains available as a measured diagnostic, but it
+        is not promoted to pack SOH without a qualified energy reference.
+        """
+        if self.capacity_soh_pct is None or self.energy_soh_pct is None:
+            return None
+        return min(self.capacity_soh_pct, self.energy_soh_pct)
+
 
 class BatteryHealthEngine:
     """SOH calculator that refuses to grade unqualified evidence."""
