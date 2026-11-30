@@ -26,6 +26,10 @@ from .telemetry_schema import TelemetryEnvelope, TelemetryProvenance, TelemetryQ
 
 
 TRUSTED_SOC_SOURCES = frozenset({"BMS", "KNOWN_ENDPOINT", "QUALIFIED_RELAXED_OCV"})
+_DEVICE_TIME_MODULUS_S = (1 << 32) / 1000.0
+_DEVICE_TIME_HALF_RANGE_S = _DEVICE_TIME_MODULUS_S / 2.0
+_SEQUENCE_MODULUS = 1 << 32
+_SEQUENCE_HALF_RANGE = 1 << 31
 
 
 class MeasurementQuality(str, Enum):
@@ -328,15 +332,20 @@ class FuelGaugeEngine:
         previous = self._order
         if previous is not None:
             previous_seq, previous_time = previous
-            if timestamp <= previous_time:
+            time_delta = (timestamp - previous_time) % _DEVICE_TIME_MODULUS_S
+            if time_delta == 0 or time_delta >= _DEVICE_TIME_HALF_RANGE_S:
                 return "TIMESTAMP_NOT_MONOTONIC"
-            if seq is not None and previous_seq is not None and seq <= previous_seq:
-                return "SEQUENCE_NOT_MONOTONIC"
+            seq_delta = None
+            if seq is not None and previous_seq is not None:
+                seq_delta = (seq - previous_seq) % _SEQUENCE_MODULUS
+                if seq_delta == 0 or seq_delta >= _SEQUENCE_HALF_RANGE:
+                    return "SEQUENCE_NOT_MONOTONIC"
         self._order = (seq, timestamp)
         if previous is not None and self.last_sample is not None:
-            if previous_seq is not None and seq != previous_seq + 1:
+            if (previous_seq is not None and seq is not None
+                    and seq_delta is not None and seq_delta != 1):
                 return "SEQUENCE_GAP_NOT_INTEGRATED"
-            if timestamp - previous_time > self.config.max_gap_s:
+            if time_delta > self.config.max_gap_s:
                 return "SAMPLE_GAP_NOT_INTEGRATED"
         return None
 

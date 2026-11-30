@@ -55,28 +55,35 @@ PROTOCOL_VERSION = 1
 FRAME_PREFIX     = "OSBAMS"
 DATA_FIELD_COUNT = 11          # including prefix and CRC
 LEGACY_FIELD_COUNT = 6         # firmware v0.1: OSBAMS,tick,V,I,P,T
+_COUNTER_MODULUS = 1 << 32
+_COUNTER_HALF_RANGE = 1 << 31
 
 # ── Status flags (bit field, field 8) ────────────────────────────────────────
-FLAG_BUS_VOLTAGE_ERR = 1 << 0
-FLAG_CURRENT_ERR     = 1 << 1
-FLAG_POWER_ERR       = 1 << 2
-FLAG_TEMP_ERR        = 1 << 3
-FLAG_VOLTAGE_DISAGREE = 1 << 30
-
-# Compatibility names still imported by the simulator and legacy dashboard.
-# The STM32 sensor-manager mask is decoded only by FLAG_NAMES.
-FLAG_SENSOR_ERR   = FLAG_BUS_VOLTAGE_ERR
-FLAG_OVERTEMP     = 1 << 2
-FLAG_UNDERVOLT    = 1 << 3
-FLAG_OVERCURRENT  = 1 << 4
+# These values are the versioned wire map emitted by Firmware/App/Src/protocol.c.
+# A v1 frame cannot distinguish which electrical channel caused SENSOR_ERR;
+# channel-level fault masks are not copied directly onto the wire.
+FLAG_SENSOR_ERR    = 1 << 0
+FLAG_TEMP_ERR      = 1 << 1
+FLAG_OVERTEMP      = 1 << 2
+FLAG_UNDERVOLT     = 1 << 3
+FLAG_OVERCURRENT   = 1 << 4
 FLAG_REVERSE_CURR = 1 << 5
-FLAG_LOAD_FAULT   = 1 << 6
+FLAG_LOAD_FAULT    = 1 << 6
+FLAG_VOLTAGE_DISAGREE = 1 << 30  # legacy diagnostic encoding, not v1 firmware output
+
+# Deprecated source-compatibility aliases.  v1 does not carry channel detail.
+FLAG_BUS_VOLTAGE_ERR = FLAG_SENSOR_ERR
+FLAG_CURRENT_ERR = FLAG_SENSOR_ERR
+FLAG_POWER_ERR = FLAG_SENSOR_ERR
 
 FLAG_NAMES = {
-    FLAG_BUS_VOLTAGE_ERR: "BUS_VOLTAGE_ERR",
-    FLAG_CURRENT_ERR: "CURRENT_ERR",
-    FLAG_POWER_ERR: "POWER_ERR",
+    FLAG_SENSOR_ERR: "SENSOR_ERR",
     FLAG_TEMP_ERR: "TEMP_ERR",
+    FLAG_OVERTEMP: "OVERTEMP",
+    FLAG_UNDERVOLT: "UNDERVOLT",
+    FLAG_OVERCURRENT: "OVERCURRENT",
+    FLAG_REVERSE_CURR: "REVERSE_CURR",
+    FLAG_LOAD_FAULT: "LOAD_FAULT",
     FLAG_VOLTAGE_DISAGREE: "VOLTAGE_DISAGREE",
 }
 
@@ -336,31 +343,33 @@ class StreamStats:
         self.record_order(s.sequence, s.tick_ms)
 
     def record_order(self, sequence: int, tick_ms: float) -> tuple[str, ...]:
-        """Observe trusted counters without moving the watermark backwards."""
+        """Observe trusted uint32 counters, including normal wrap-around."""
         events = []
         ordered = True
         if self.last_sequence is not None:
-            if sequence < self.last_sequence:
-                self.sequence_gaps += 1
-                events.append("sequence_reversal")
-                ordered = False
-            elif sequence == self.last_sequence:
+            sequence_delta = (sequence - self.last_sequence) % _COUNTER_MODULUS
+            if sequence_delta == 0:
                 self.sequence_repeats += 1
                 events.append("sequence_repeat")
                 ordered = False
-        if self.last_tick_ms is not None:
-            if tick_ms < self.last_tick_ms:
-                self.time_reversals += 1
-                events.append("timestamp_reversal")
+            elif sequence_delta >= _COUNTER_HALF_RANGE:
+                self.sequence_gaps += 1
+                events.append("sequence_reversal")
                 ordered = False
-            elif tick_ms == self.last_tick_ms:
+        if self.last_tick_ms is not None:
+            tick_delta = (tick_ms - self.last_tick_ms) % _COUNTER_MODULUS
+            if tick_delta == 0:
                 self.time_repeats += 1
                 events.append("timestamp_repeat")
                 ordered = False
+            elif tick_delta >= _COUNTER_HALF_RANGE:
+                self.time_reversals += 1
+                events.append("timestamp_reversal")
+                ordered = False
         if ordered:
-            if self.last_sequence is not None and sequence > self.last_sequence + 1:
+            if self.last_sequence is not None and sequence_delta > 1:
                 self.sequence_gaps += 1
-                self.samples_lost += sequence - self.last_sequence - 1
+                self.samples_lost += sequence_delta - 1
                 events.append("sequence_gap")
             self.last_sequence = sequence
             self.last_tick_ms = tick_ms

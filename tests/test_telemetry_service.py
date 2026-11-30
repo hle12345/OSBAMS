@@ -134,6 +134,19 @@ def test_crc_syntax_error_counts_as_bad_crc(service_type, line, crc_text):
     assert "four hex digits" in result.detail
 
 
+def test_accumulator_invalid_is_an_explicit_quality_event(service_type):
+    service = service_type()
+    result = service.ingest_frame(encode_data_frame_v2(
+        1, 500, 40000, -900, -36000, 250,
+        q_mcu_uah=1000, e_mcu_uwh=40000, sensor_status=1 << 3,
+    ))
+
+    assert "accumulator_invalid" in result.events
+    assert "CAPACITY_VALIDATION_WARNING" in result.events
+    assert result.envelope.mcu_charge_ah is None
+    assert result.envelope.mcu_energy_wh is None
+
+
 @pytest.mark.parametrize("raw", [
     b"OSBAMS,1,\xff",
     b"OSBAMS,1,2",
@@ -181,6 +194,17 @@ def test_gap_duplicate_and_reversal_are_invalid_without_rewinding_order(service_
     assert service.stats.sequence_gaps == 1
     assert service.stats.samples_lost == 2
     assert service.stats.time_reversals == 1
+
+
+def test_sequence_and_device_tick_wrap_are_forward_progress(service_type):
+    service = service_type()
+    for seq, tick in ((0xFFFFFFFE, 0xFFFFFF00), (0xFFFFFFFF, 0xFFFFFFFF), (0, 500)):
+        record = service.ingest_frame(frame(seq, tick))
+        assert record.events == ()
+        assert record.envelope.is_usable
+
+    assert service.stats.sequence_gaps == 0
+    assert service.stats.time_reversals == 0
 
 
 @pytest.mark.parametrize("flags", [1, 2, 4, 8, 1 << 30])

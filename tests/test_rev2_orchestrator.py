@@ -307,7 +307,9 @@ class TestDashboardWiring(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _sample(self, t, st, temp):
-        from services.telemetry_schema import SensorValidity, TelemetryEnvelope, TelemetryQuality
+        from services.telemetry_schema import (
+            SensorValidity, TelemetryEnvelope, TelemetryProvenance, TelemetryQuality,
+        )
 
         # Exercise the real-source-only workflow with an injected test double.
         return TelemetryEnvelope(
@@ -315,6 +317,7 @@ class TestDashboardWiring(unittest.TestCase):
             current_a=st.current_a, power_w=st.power_w, temperature_c=temp,
             battery_id=self.dbm.get_battery(self.bid)["osbams_id"],
             sensor_validity=SensorValidity.VALID, quality=TelemetryQuality.VALID,
+            provenance=TelemetryProvenance.REAL,
             crc_valid=True,
         )
 

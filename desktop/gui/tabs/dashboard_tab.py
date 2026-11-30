@@ -324,6 +324,10 @@ class DashboardTab(QWidget):
         self._telemetry_status_lbl.setWordWrap(True)
         self._telemetry_status_lbl.setStyleSheet("color:#374151; font-weight:bold;")
         root.addWidget(self._telemetry_status_lbl)
+        self._telemetry_event_lbl = QLabel("Safety events: none")
+        self._telemetry_event_lbl.setWordWrap(True)
+        self._telemetry_event_lbl.setStyleSheet("color:#6b7280;")
+        root.addWidget(self._telemetry_event_lbl)
 
         # ── Row 1: Gauge + metrics ─────────────────────────────────────
         row1 = QHBoxLayout()
@@ -450,6 +454,10 @@ class DashboardTab(QWidget):
             self.prompt_lbl.setText(f"No test profile: {e}")
         self._configure_fuel_gauge()
         self.csv_btn.setEnabled(False)
+
+    def telemetry_battery_id(self) -> str | None:
+        """Return the selected passport ID for the application-owned reader."""
+        return self._battery_telemetry_id
 
     # ── Test lifecycle ────────────────────────────────────────────────
 
@@ -694,6 +702,32 @@ class DashboardTab(QWidget):
         self.ai_panel.reset()
 
     # ── Incoming sample ───────────────────────────────────────────────
+
+    @Slot(object)
+    def consume_record(self, record):
+        """Render causal stream events separately from numeric measurements."""
+        if getattr(record, "info_type", ""):
+            reason = ": ".join(str(item) for item in record.info_data)
+            text = f"{record.info_type}: {reason}" if reason else record.info_type
+            self._telemetry_event_lbl.setText(f"STM32 event — {text}")
+            self._telemetry_event_lbl.setStyleSheet(
+                "color:#b91c1c; font-weight:bold;")
+            return
+        actionable = {
+            "accumulator_invalid", "CAPACITY_VALIDATION_WARNING", "bad_crc",
+            "sensor_invalid", "hardware_fault", "device_time_jump",
+            "sequence_gap", "sequence_reversal", "sequence_repeat",
+            "timestamp_reversal", "timestamp_repeat", "stale", "disconnected",
+            "open_failed", "owner_busy",
+        }
+        events = [event for event in getattr(record, "events", ()) if event in actionable]
+        if not events:
+            return
+        detail = getattr(record, "detail", None)
+        message = detail or ", ".join(events).replace("_", " ")
+        self._telemetry_event_lbl.setText(f"Telemetry warning — {message}")
+        self._telemetry_event_lbl.setStyleSheet(
+            "color:#b45309; font-weight:bold;")
 
     @Slot(object)
     def consume_telemetry(self, envelope: TelemetryEnvelope):

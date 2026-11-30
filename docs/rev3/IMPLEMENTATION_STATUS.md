@@ -1,15 +1,13 @@
 # OSBAMS Rev.3 implementation status
 
-Updated: 2026-11-30
+Updated: 2026-11-29
 
 ## Current baseline
 
-The authenticated source is `hle12345/OSBAMS`, local branch
-`codex/live-battery-intelligence`, based on `ad32a708d03b0f4f4768f638f0927112d7143d9a`.
-The requested hashes `f0c2bbbd374e235a9e170ff5851bfe568c9c006a` and
-`00372a88c87246da5dc0159624266c171c25e455` are not present in this repository.
-The checkout is therefore treated as the Rev.2 host/simulator baseline, not as
-proof that an earlier Rev.3 integration tree was recovered.
+The authenticated source is `hle12345/OSBAMS`. This increment is integrated on
+the local branch `codex/rev3-parallel-integration`; it does not claim that the
+requested historical Rev.3 hashes are present or that hardware has been
+qualified.
 
 ## Implemented in this increment
 
@@ -24,14 +22,31 @@ proof that an earlier Rev.3 integration tree was recovered.
 | Efficiency and loss accounting | IMPLEMENTED / TESTED | incomplete cycles remain provisional; losses are not called heat |
 | PySide6 dashboard integration | IMPLEMENTED / TESTED | measured values, provenance, C-rate, ETA, and no voltage-only SOC |
 | Telemetry provenance persistence | IMPLEMENTED / TESTED | raw protocol and derived-quality fields in `readings` |
+| Versioned STM32 telemetry service | IMPLEMENTED / TESTED | strict v1/v2 parsing, CRC, sequence continuity, device/receipt timestamps, reconnect/backoff, sensor validity, stale boundaries, SQLite logging, and replay |
+| Single serial owner | IMPLEMENTED / TESTED | `MainWindow` owns one `SerialReader`/`TelemetryService`; dashboard receives injected envelopes and never opens a serial port |
+| Real-port composition | IMPLEMENTED / TESTED | set `OSBAMS_SERIAL_PORT` explicitly; real frames are marked `REAL`, while replay/simulation remain visibly distinct |
+| Charge → rest → discharge → rest acceptance | IMPLEMENTED / TESTED | deterministic replay drives the integrated `TelemetryService` into `FuelGaugeEngine` with signed current, rest, Ah/Wh, and provenance assertions |
+| Firmware telemetry and host tests | IMPLEMENTED / TESTED | protocol fields, aligned v1 flag map, sensor validity, signed power, INA228 calibration/decoding, E-stop naming, default-off actuation gate, contactor fail-safe host behavior, and recovery tests |
 | Physical validation | BLOCKED | no physical STM32/battery/instrument evidence is available here |
 | Charger/load safety qualification | BLOCKED | existing Rev.2 instructions still prohibit release and automation |
 
 ## Verification run
 
-- `QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests` — 240 passed.
-- `make -C Firmware/Tests run` — all host firmware tests passed.
+- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 397 passed.
+- `make -C Firmware/Tests run` — all 13 host firmware test binaries passed.
+- Offscreen `MainWindow` boot smoke — passed with no serial port configured;
+  telemetry remains unavailable and actuation controls remain disabled.
 - Hardware validation — not performed.
 
 The full test run may emit one third-party pytest deprecation warning. No
 battery was energized and no charger or electronic-load output was enabled.
+
+## Known qualification gaps
+
+The implementation is ready to consume genuine frames when an explicitly
+configured and independently verified STM32 link is available, but this run
+does not prove field hardware behavior. Review follow-ups remain for exact
+bare-envelope replay of E_STOP/time-jump evidence, a few legacy rest/cycle
+qualification edge cases, current-trip debounce policy, accumulator behavior
+on sensor faults, and a near-deadline firmware ACK/conversion timing case.
+These are recorded as qualification work, not release evidence.

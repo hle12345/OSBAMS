@@ -11,6 +11,8 @@ Tabs:
 Window title and status bar now reflect the lifecycle platform framing.
 """
 
+import os
+
 from PySide6.QtWidgets import QMainWindow, QTabWidget, QStatusBar, QLabel
 from PySide6.QtCore import Slot
 
@@ -23,6 +25,8 @@ from gui.tabs.settings_tab  import SettingsTab
 from db.database import init_db
 from db.migrations import migrate
 from config import APP_NAME, APP_FULL, VISION, APP_VERSION
+from gui.serial_reader import SerialReader
+from services.telemetry_schema import TelemetryProvenance
 
 
 class MainWindow(QMainWindow):
@@ -42,6 +46,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
 
         self.intake_tab  = IntakeTab()
+        self.telemetry_reader = None
         self.dash_tab    = DashboardTab()
         self.ai_tab      = AITab()
         self.registry_tab= RegistryTab()
@@ -62,6 +67,35 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.status)
         self.status.showMessage(
             "OSBAMS — Register a battery asset to begin, or open Analytics to view fleet status.")
+        self._start_telemetry_reader()
+
+    def _start_telemetry_reader(self) -> None:
+        """Start the sole real STM32 reader when an explicit port is configured."""
+        port = os.environ.get("OSBAMS_SERIAL_PORT", "").strip()
+        if not port:
+            self.status.showMessage(
+                "Telemetry unavailable — set OSBAMS_SERIAL_PORT for real STM32 telemetry.")
+            return
+        self.telemetry_reader = SerialReader(
+            port,
+            provenance=TelemetryProvenance.REAL,
+            battery_id=self.dash_tab.telemetry_battery_id,
+        )
+        self.telemetry_reader.record_received.connect(self.dash_tab.consume_record)
+        self.telemetry_reader.envelope_received.connect(self.dash_tab.consume_telemetry)
+        self.telemetry_reader.connection_lost.connect(self._on_telemetry_status)
+        self.telemetry_reader.start()
+        self.status.showMessage(f"Real STM32 telemetry connecting on {port} …")
+
+    @Slot(str)
+    def _on_telemetry_status(self, message: str) -> None:
+        self.status.showMessage(f"Telemetry: {message}")
+
+    def closeEvent(self, event):
+        if self.telemetry_reader is not None:
+            self.telemetry_reader.stop()
+            self.telemetry_reader = None
+        super().closeEvent(event)
 
     @Slot(int, str)
     def _on_battery_saved(self, battery_id: int, label: str):
@@ -71,7 +105,7 @@ class MainWindow(QMainWindow):
         self.analytics_tab.refresh()
         self.tabs.setCurrentIndex(1)
         self.status.showMessage(
-            f"{label} registered ✓  —  Select a port and press Start Test.")
+            f"{label} registered ✓  —  verified real telemetry is required before Start Test.")
 
     @Slot(int, str)
     def _on_battery_selected(self, battery_id: int, label: str):
@@ -79,4 +113,4 @@ class MainWindow(QMainWindow):
         self.ai_tab.set_battery(battery_id)
         self.tabs.setCurrentIndex(1)
         self.status.showMessage(
-            f"Loaded {label}  —  Select a port and press Start Test.")
+            f"Loaded {label}  —  verified real telemetry is required before Start Test.")

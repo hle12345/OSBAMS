@@ -48,6 +48,14 @@
 #define OSBAMS_DEFAULT_MAX_VOLTAGE_MV  44000   /* 44.0 V, margin above 42V pack max */
 #define OSBAMS_MAX_TEST_DURATION_S     36000U  /* 10 hours */
 
+/* Physical output actuation is not authorized by Rev.3 software work.  A
+ * separately reviewed bench build must opt in explicitly after the electrical
+ * protection architecture is qualified; the default firmware cannot energize
+ * the load contactor. */
+#ifndef OSBAMS_ACTUATION_AUTHORIZED
+#define OSBAMS_ACTUATION_AUTHORIZED    0
+#endif
+
 /* ── Acquisition period — matches acquisition_timer.c's own worked
  * example (500 ms -> ARR=5000) ──────────────────────────────────────── */
 #define OSBAMS_SAMPLE_PERIOD_MS        500U

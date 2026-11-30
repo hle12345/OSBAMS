@@ -95,12 +95,14 @@ static void enable_pin_low(void)
 #endif
 }
 
+#if OSBAMS_ACTUATION_AUTHORIZED
 static void enable_pin_high(void)
 {
 #ifdef OSBAMS_TARGET_STM32
     LOAD_ENABLE_PORT->BSRR = (1U << LOAD_ENABLE_PIN);         /* set */
 #endif
 }
+#endif
 
 bool Load_DecodeFeedbackActiveLow(bool raw_bit_is_set)
 {
@@ -174,6 +176,13 @@ osbams_status_t Load_Enable(void)
 {
     if (!s_initialized) return OSBAMS_STATUS_NOT_READY;
 
+#if !OSBAMS_ACTUATION_AUTHORIZED
+    /* Rev.3 software is telemetry/state reporting only.  Keep the default
+     * build physically incapable of asserting PC8 until independent
+     * electrical qualification and explicit authorization are recorded. */
+    return OSBAMS_STATUS_NOT_SUPPORTED;
+#else
+
     enable_pin_high();
     s_commanded_on = true;
 
@@ -195,6 +204,7 @@ osbams_status_t Load_Enable(void)
     return OSBAMS_STATUS_TIMEOUT;
 #else
     return OSBAMS_STATUS_OK;
+#endif
 #endif
 }
 

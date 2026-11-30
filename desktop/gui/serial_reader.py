@@ -3,6 +3,7 @@
 from dataclasses import replace
 from sqlite3 import Error as SQLiteError
 from threading import Event
+from typing import Callable
 
 from PySide6.QtCore import QThread, Signal
 from serial.tools.list_ports import comports
@@ -10,20 +11,19 @@ from serial.tools.list_ports import comports
 if __package__ == "desktop.gui":
     from ..config import SERIAL_BAUD, SERIAL_TIMEOUT_S
     from ..db.database import insert_telemetry
+    from ..services.protocol import OsbamsSample
+    from ..services.telemetry_schema import TelemetryProvenance, TelemetryQuality
+    from ..services.telemetry_service import TelemetryRecord, TelemetryService
 else:
-    from config import SERIAL_BAUD, SERIAL_TIMEOUT_S
-    from db.database import insert_telemetry
-
-try:
-    from desktop.services.protocol import OsbamsSample
-    from desktop.services.telemetry_schema import TelemetryProvenance, TelemetryQuality
-    from desktop.services.telemetry_service import TelemetryRecord, TelemetryService
-except ModuleNotFoundError as exc:
-    if exc.name != "desktop":
-        raise
+    # ``python desktop/main.py`` puts desktop/ on sys.path and imports the
+    # application as the standalone gui/services package tree.  Keep every
+    # telemetry type in that same namespace; mixing desktop.services with
+    # services creates distinct Enum classes and breaks identity checks.
     from services.protocol import OsbamsSample
     from services.telemetry_schema import TelemetryProvenance, TelemetryQuality
     from services.telemetry_service import TelemetryRecord, TelemetryService
+    from config import SERIAL_BAUD, SERIAL_TIMEOUT_S
+    from db.database import insert_telemetry
 
 
 def list_serial_ports() -> list[str]:
@@ -55,6 +55,7 @@ class SerialReader(QThread):
         allow_legacy: bool = False,
         *,
         provenance: TelemetryProvenance,
+        battery_id: Callable[[], str | None] | None = None,
         persist=insert_telemetry,
     ):
         super().__init__()
@@ -62,6 +63,7 @@ class SerialReader(QThread):
             raise ValueError("real telemetry requires a supported version and strict CRC validation")
         self._port = port
         self._baud = baud
+        self._battery_id_provider = battery_id
         self._stop = Event()
         self._service = TelemetryService(provenance=provenance, persist=persist, on_record=self._on_record)
         self.stats = self._service.stats
@@ -74,7 +76,7 @@ class SerialReader(QThread):
     def run(self):
         try:
             self._service.run_serial(self._port, baud=self._baud, timeout=SERIAL_TIMEOUT_S,
-                                     stop=self._stop)
+                                     stop=self._stop, battery_id=self._battery_id_provider)
         except (OSError, SQLiteError, ValueError) as exc:
             self.connection_lost.emit(f"Telemetry service stopped: {exc}")
         finally:

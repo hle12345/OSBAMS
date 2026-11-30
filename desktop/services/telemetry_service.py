@@ -199,6 +199,11 @@ class TelemetryService:
         base = sample.base
         status = sample.sensor_status or 0
         events = []
+        if status & SS_ACCUM_INVALID:
+            # The host may continue displaying the independently measured
+            # frame, but device totals are not evidence for capacity
+            # validation until a new explicitly qualified baseline exists.
+            events.extend(("accumulator_invalid", "CAPACITY_VALIDATION_WARNING"))
         if not base.crc_valid:
             events.append("bad_crc")
             validity = SensorValidity.UNKNOWN
@@ -214,20 +219,29 @@ class TelemetryService:
                 events.append("device_time_jump")
 
         counters_valid = not events and not status & SS_ACCUM_INVALID
+        continuity_events = [event for event in events
+                             if event not in ("accumulator_invalid",
+                                              "CAPACITY_VALIDATION_WARNING")]
         envelope = TelemetryEnvelope(
             protocol_version=base.protocol_version, sequence=base.sequence,
             device_time_s=base.time_s, received_time_s=receipt, voltage_v=base.voltage_v,
             current_a=base.current_a, power_w=base.power_w, temperature_c=base.temp_c,
             flags=base.flags, hardware_state=base.state, sensor_validity=validity,
             crc_valid=base.crc_valid, provenance=self._provenance, battery_id=battery_id,
-            quality=TelemetryQuality.INVALID if events else TelemetryQuality.VALID,
+            # An invalid device accumulator is a validation warning, not a
+            # reason to discard otherwise valid terminal measurements.
+            quality=TelemetryQuality.INVALID
+            if continuity_events or status & SS_TIME_JUMP else TelemetryQuality.VALID,
             mcu_charge_ah=(sample.q_mcu_uah / 1e6
                            if counters_valid and sample.q_mcu_uah is not None else None),
             mcu_energy_wh=(sample.e_mcu_uwh / 1e6
                            if counters_valid and sample.e_mcu_uwh is not None else None),
         )
         if base.crc_valid and not status & SS_TIME_JUMP:
-            envelope = self._qualify_order(envelope, events, track_freshness=True)
+            envelope = self._qualify_order(envelope, continuity_events, track_freshness=True)
+            for event in continuity_events:
+                if event not in events:
+                    events.append(event)
         return self._publish(TelemetryRecord(envelope, tuple(events), raw, wire_sample=base))
 
     def ingest_replay(self, envelope: TelemetryEnvelope | TelemetryRecord) -> TelemetryRecord:
@@ -287,8 +301,8 @@ class TelemetryService:
         battery_id: Callable[[], str | None] | None = None,
     ) -> None:
         """Own the sole STM32 connection until stopped. Backoff waits are interruptible."""
-        if self._provenance is TelemetryProvenance.REPLAY:
-            raise ValueError("replay provenance cannot open serial")
+        if self._provenance is not TelemetryProvenance.REAL:
+            raise ValueError("only real provenance can open serial")
         if stop.is_set():
             return
         if not _SERIAL_OWNER.acquire(blocking=False):

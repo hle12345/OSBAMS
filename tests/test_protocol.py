@@ -138,14 +138,19 @@ class TestFlags(unittest.TestCase):
             1, 0, 27000, 3000, 81000, 550,
             flags=0x0C, state="FAULT"))
         s = r.sample
-        self.assertEqual(s.active_flags, ["POWER_ERR", "TEMP_ERR"])
+        self.assertEqual(s.active_flags, ["OVERTEMP", "UNDERVOLT"])
         self.assertTrue(s.has_fault)
 
-    def test_current_failure_bit_is_not_temperature_failure(self):
+    def test_sensor_and_temperature_bits_follow_wire_contract(self):
         sample = parse_frame(encode_data_frame(1, 500, 40000, -900, -36000, 250,
-                                              flags=0x02)).sample
-        self.assertEqual(sample.active_flags, ["CURRENT_ERR"])
+                                              flags=0x03)).sample
+        self.assertEqual(sample.active_flags, ["SENSOR_ERR", "TEMP_ERR"])
         self.assertTrue(sample.has_fault)
+
+    def test_load_fault_bit_is_named(self):
+        sample = parse_frame(encode_data_frame(1, 500, 40000, 0, 0, 250,
+                                              flags=0x40)).sample
+        self.assertEqual(sample.active_flags, ["LOAD_FAULT"])
 
     def test_estop_is_a_known_fault_state(self):
         result = parse_frame(encode_data_frame(1, 500, 40000, 0, 0, 250,

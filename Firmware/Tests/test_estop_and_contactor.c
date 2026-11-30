@@ -50,20 +50,17 @@ int main(void)
      * LOAD_FEEDBACK_PRESENT is now 1 (FROZEN): PC9 carries real,
      * definitive K1 feedback via the VO610A (see load_driver.c header).
      * On host, feedback_says_load_on() still hits the #else branch
-     * (no real GPIO), so Load_Enable()/Load_Disable() exercise the
-     * "feedback never confirms" path deterministically -- this proves
-     * the flow SHAPE (fail-safe timeout / honest non-claim), not the
-     * on-target polarity itself, which is covered by the decode
-     * assertions above instead. */
+     * (no real GPIO), and the default Rev.3 build has actuation explicitly
+     * unauthorized, so Load_Enable() must fail before touching PC8. */
     st = Load_Init();
     assert(st == OSBAMS_STATUS_OK);
     assert(Load_HasFeedback() == true);   /* LOAD_FEEDBACK_PRESENT is 1 */
     assert(Load_IsEnabled() == false);
 
     st = Load_Enable();
-    assert(st == OSBAMS_STATUS_TIMEOUT);
+    assert(st == OSBAMS_STATUS_NOT_SUPPORTED);
     assert(Load_IsEnabled() == false);
-    printf("Load_Enable() on host (no real PC9) -> TIMEOUT, fails safe: OK\n");
+    printf("Load_Enable() default-off actuation gate -> NOT_SUPPORTED: OK\n");
 
     /* Disable: pin driven low; feedback_says_load_on() reads false on
      * host (no real GPIO), so "load confirmed off" -> OK immediately.
