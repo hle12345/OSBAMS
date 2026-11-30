@@ -23,6 +23,7 @@ TARGETS := \
     $(BIN_DIR)/test_measurement_invalid_channel \
     $(BIN_DIR)/test_protocol_c \
     $(BIN_DIR)/test_protocol_estop \
+    $(BIN_DIR)/test_live_telemetry \
     $(BIN_DIR)/test_safety_modules \
     $(BIN_DIR)/test_safety_power_optional \
     $(BIN_DIR)/test_ina228_calibration \
@@ -53,6 +54,14 @@ $(BIN_DIR)/test_protocol_c: test_protocol_c.c $(APP_SRC)/protocol.c
 # Regression: Protocol_StateName(TEST_ESTOP) must be "E_STOP", not "UNKNOWN".
 $(BIN_DIR)/test_protocol_estop: test_protocol_estop.c $(APP_SRC)/protocol.c
 	$(CC) $(CFLAGS) $(INC) -o $@ $^
+
+# Exercise the target application loop against simulated peripheral inputs.
+$(BIN_DIR)/test_live_telemetry: test_live_telemetry.c stm32l476xx.h $(CORE_SRC)/main.c \
+    $(APP_SRC)/measurement.c $(APP_SRC)/protocol.c $(APP_SRC)/safety.c $(APP_SRC)/test_controller.c \
+    $(DRIVERS_SRC)/sensor_manager.c $(DRIVERS_SRC)/ina228.c $(DRIVERS_SRC)/tc74.c \
+    $(DRIVERS_SRC)/estop.c $(DRIVERS_SRC)/load_driver.c $(DRIVERS_SRC)/acquisition_timer.c
+	$(CC) $(CFLAGS) $(INC) -DOSBAMS_TARGET_STM32 -Wl,--wrap=Load_Enable,--wrap=Load_SetCurrent_mA \
+	    -o $@ $(filter-out $(CORE_SRC)/main.c,$(filter %.c,$^))
 
 # Safety decision logic (watchdog gating, ADC agreement, fault evaluation).
 $(BIN_DIR)/test_safety_modules: test_safety_modules.c \

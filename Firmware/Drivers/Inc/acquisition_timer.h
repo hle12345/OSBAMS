@@ -13,6 +13,8 @@ osbams_status_t AcquisitionTimer_Init(uint32_t period_ms);
 osbams_status_t AcquisitionTimer_Start(void);
 osbams_status_t AcquisitionTimer_Stop(void);
 bool            AcquisitionTimer_SampleDue(void);
+/* Whole milliseconds left on TIM6; zero when a sample is pending. */
+uint32_t        AcquisitionTimer_MsUntilDue(void);
 uint32_t        AcquisitionTimer_PendingCount(void);
 void            AcquisitionTimer_OnUpdate(void);
 

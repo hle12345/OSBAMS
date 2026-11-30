@@ -111,6 +111,16 @@ uint32_t AcquisitionTimer_PendingCount(void)
     return s_pending_samples;
 }
 
+uint32_t AcquisitionTimer_MsUntilDue(void)
+{
+#ifdef OSBAMS_TARGET_STM32
+    uint32_t remaining = TIM6->ARR + 1U - TIM6->CNT;
+    if (s_pending_samples == 0U && !(TIM6->SR & TIM_SR_UIF))
+        return remaining / (TIM6_TICK_HZ / 1000U);
+#endif
+    return 0U;
+}
+
 void AcquisitionTimer_OnUpdate(void)
 {
 #ifdef OSBAMS_TARGET_STM32

@@ -18,15 +18,14 @@
  *    + TEST_ESTOP (distinct from FAULT). The PA0 path is MONITORING; the
  *    physical NC contact already cut the contactor coil in hardware.
  *
- * 3. Contactor supervision (PC9 via load_driver.c): "commanded OFF but
- *    AUX says ON" is checked every loop while not running — that is the
- *    welded-contactor case and is an immediate fault.
+ * 3. When the load is commanded off, switched voltage on PC9 or a valid
+ *    current reading above the off-current threshold latches a fault.
  *
  * 4. Operator ACK arrives over UART as the line "ACK". The ACK is GATED:
  *    ignored unless the controller is in TEST_FAULT or TEST_ESTOP, and
  *    for TEST_ESTOP additionally ignored until Estop_IsHealthy() (the
- *    mushroom is physically reset). On accepted ACK: Safety_Acknowledge(),
- *    controller -> SELF_TEST, checks re-run, PRECHECK_PASS or re-fault.
+ *    mushroom is physically reset). SELF_TEST rechecks hardware and a fresh
+ *    sample before clearing the latch and returning to IDLE.
  *
  * 5. Single tick source: tick.c. SysTick_Handler calls Tick_OnSysTick()
  *    only; the local g_tick_ms is gone.
@@ -35,9 +34,6 @@
  *  - Requires the FIXED ina228.c/h (SHUNT_CAL /1e10 + freshness flag) and
  *    the FIXED load_driver.c (PC9 enabled, tick-based timeouts) — the
  *    2026-08 uploads still contained the old versions of both.
- *  - sensor_manager.c must update its call:
- *        INA228_ReadCurrent_mA(&raw32)  ->  INA228_ReadCurrent_mA(&raw32, NULL)
- *    (or pass a real freshness flag once the safety layer consumes it).
  *  - uart.h needs the UART2_TryReadByte() prototype (uart_rx_addition.c).
  */
 
@@ -61,15 +57,8 @@
 #include <string.h>
 #include <stdint.h>
 
-/* dev3: this hardware/firmware synchronization pass -- POWER decode fix,
- * TC74 address, Durakool feedback correction, ADC channel config, fresh-
- * sample fault recovery, and the other fixes in this revision. Still a
- * single literal here rather than a shared version header — test_protocol_c.c
- * separately hardcodes "0.9.0-dev1" as a fixed TEST INPUT for exercising
- * the encoder (not a claim about the current firmware version), so that's
- * expected to differ and isn't a bug — but if this project grows a real
- * multi-file version story, centralize both behind one header. */
-#define OSBAMS_FW_VERSION_STR  "0.9.0-dev3"
+/* BOOT identifies the documented protocol-v1 flag map for this build. */
+#define OSBAMS_FW_VERSION_STR  "0.9.0-dev4"
 
 /* ── Globals ─────────────────────────────────────────────────────── */
 static sensor_manager_t      g_sensors;
@@ -140,38 +129,55 @@ static void EnterEstop(void)
 }
 
 /* ── Boot / recovery self-test (shared by both paths) ────────────── */
-/* Returns true if every startup requirement from the frozen design holds:
- * E-stop healthy, electrical + temperature channels ONLINE (via the Sensor
- * Manager — main.c names no chips, per the layering rule), contactor
- * confirmed open, no latched fault. Called at boot AND after every ACK. */
-static bool RunSelfChecks(void)
+/* Boot uses probed channel health. ACK checks validity on its fresh sample. */
+static bool RunSelfChecks(bool check_cached_health)
 {
     Estop_Poll();
     if (!Estop_IsHealthy())               return false;
 
-    /* Chip-level probing stays inside the Sensor Manager; main.c only
-     * asks for channel health. A recovery attempt first gives an OFFLINE
-     * channel its chance to come back before we judge it. */
+    /* Give offline channels a chance to recover before the check. */
     SensorManager_AttemptRecovery(&g_sensors);
-    if (SensorManager_GetHealth(&g_sensors, SENSOR_CH_BUS_VOLTAGE)
-            != SENSOR_HEALTH_ONLINE)      return false;
-    if (SensorManager_GetHealth(&g_sensors, SENSOR_CH_CURRENT)
-            != SENSOR_HEALTH_ONLINE)      return false;
-    if (SensorManager_GetHealth(&g_sensors, SENSOR_CH_TEMP_PACK)
-            != SENSOR_HEALTH_ONLINE)      return false;
+    if (check_cached_health &&
+        (SensorManager_GetHealth(&g_sensors, SENSOR_CH_BUS_VOLTAGE) != SENSOR_HEALTH_ONLINE ||
+         SensorManager_GetHealth(&g_sensors, SENSOR_CH_CURRENT) != SENSOR_HEALTH_ONLINE ||
+         SensorManager_GetHealth(&g_sensors, SENSOR_CH_TEMP_PACK) != SENSOR_HEALTH_ONLINE))
+        return false;
 
-    /* Contactor: LOAD_FEEDBACK_PRESENT is now 1 (FROZEN) -- PC9 carries
-     * real, definitive K1 feedback via the VO610A optocoupler, active
-     * low. Load_Disable() here returns LOAD_STUCK if PC9 still reads
-     * "closed" after commanding the pin low -- a genuinely welded
-     * contactor, confirmed by actual HV presence downstream, not just
-     * an inference. This is now a real, meaningful self-test gate. */
+    /* Verify that PC9 no longer indicates switched voltage after the
+     * command to drive load enable low. */
     if (Load_IsEnabled())                 return false;
     if (Load_Disable() == OSBAMS_STATUS_LOAD_STUCK) return false;
 
-    if (g_safety.fault_latched)           return false;
-
     return true;
+}
+
+static bool SwitchedVoltageWhileOff(void)
+{
+    bool present;
+    return !Load_IsEnabled() &&
+        Load_ReadSwitchedVoltagePresent(&present) == OSBAMS_STATUS_OK && present;
+}
+
+typedef struct {
+    fault_code_t safety_fault;
+    const char *load_fault;
+} sample_evaluation_t;
+
+static sample_evaluation_t AcquireAndEvaluate(void)
+{
+    uint64_t ts_us = (uint64_t)Tick_GetMs() * 1000ULL;
+    Measurement_Acquire(&g_measure, ts_us);
+    const measurement_sample_t *s = &g_measure.latest;
+    uint32_t elapsed_s = Tick_ElapsedMs(g_test_start_ms) / 1000;
+    sample_evaluation_t result = {
+        .safety_fault = Safety_Evaluate(&g_safety, &g_limits, s, elapsed_s)
+    };
+    if (SwitchedVoltageWhileOff())
+        result.load_fault = "SWITCHED_VOLTAGE_PRESENT";
+    else if (!(s->flags & (1U << SENSOR_CH_CURRENT)) &&
+             Load_ConfirmOffByCurrent(s->current_ma) == OSBAMS_STATUS_LOAD_STUCK)
+        result.load_fault = "LOAD_OFF_CURRENT";
+    return result;
 }
 
 /* ── Operator command input: reads "ACK" line, gated by state ────── */
@@ -192,7 +198,7 @@ static bool RunSelfChecks(void)
  * the (possibly new) fault, and Fault() is called again — the state
  * never leaves FAULT/E_STOP on a still-bad reading.
  */
-static void PollOperatorCommand(void)
+static void PollOperatorCommand(bool *ack_pending)
 {
     static char    cmd[16];
     static uint8_t cmd_len = 0;
@@ -216,39 +222,7 @@ static void PollOperatorCommand(void)
                     continue;
                 }
 
-                /* Old latch stays SET through this — do NOT acknowledge yet. */
-                TestController_ProcessEvent(TEST_EVT_ACK_FAULT); /* -> SELF_TEST */
-
-                bool checks_ok = RunSelfChecks();
-                bool sample_ok = false;
-
-                if (checks_ok) {
-                    /* Fresh sample, fresh evaluation — this is the check
-                     * that was missing before. */
-                    uint64_t ts_us = (uint64_t)Tick_GetMs() * 1000ULL;
-                    Measurement_Acquire(&g_measure, ts_us);
-                    uint32_t elapsed_s = Tick_ElapsedMs(g_test_start_ms) / 1000;
-                    fault_code_t f = Safety_Evaluate(&g_safety, &g_limits,
-                                                     &g_measure.latest, elapsed_s);
-                    sample_ok = (f == FAULT_NONE);
-                }
-
-                if (checks_ok && sample_ok) {
-                    /* Only NOW clear the old latch — proven safe on a
-                     * sample acquired after the ACK, not on stale state. */
-                    Safety_Acknowledge(&g_safety);
-                    TestController_ProcessEvent(TEST_EVT_PRECHECK_PASS);
-                    char sb[64];
-                    size_t n = Protocol_EncodeState(sb, sizeof(sb), TEST_IDLE);
-                    if (n) UART2_SendBytes((const uint8_t *)sb, (uint16_t)n);
-                } else {
-                    /* checks_ok==false: RunSelfChecks() failed (sensor/
-                     * estop/contactor). sample_ok==false: fresh evaluation
-                     * still found a fault (already re-latched by
-                     * Safety_Evaluate() above, if that's the branch taken).
-                     * Either way: re-fault, stay latched, no path to IDLE. */
-                    Fault("SELFTEST_RECHECK");
-                }
+                *ack_pending = true;
             }
             /* Unknown commands ignored in v1; command set grows via
              * protocol.c, not ad-hoc strings here. */
@@ -258,6 +232,40 @@ static void PollOperatorCommand(void)
             cmd_len = 0;   /* overlong line: discard */
         }
     }
+}
+
+/* Reading INA228 diagnostics clears CNVRF. Leave time for a complete
+ * conversion (3 x 1052 us x 16, about 51 ms), plus timing margin. */
+#define ACK_CONVERSION_GUARD_MS 100U
+
+static bool ProcessPendingAck(bool *pending, bool sample_due, sample_evaluation_t *result)
+{
+    if (!*pending || (!sample_due && AcquisitionTimer_MsUntilDue() <= ACK_CONVERSION_GUARD_MS))
+        return false;
+
+    bool checks_ok = RunSelfChecks(false);
+    /* Recovery and contactor checks can themselves run up to the deadline. */
+    if (checks_ok && !sample_due && AcquisitionTimer_MsUntilDue() <= ACK_CONVERSION_GUARD_MS)
+        return false;
+
+    *pending = false;
+    TestController_ProcessEvent(TEST_EVT_ACK_FAULT);
+    if (!checks_ok) {
+        Fault("SELFTEST_RECHECK");
+        return false;
+    }
+
+    *result = AcquireAndEvaluate();
+    if (result->load_fault || result->safety_fault != FAULT_NONE) {
+        Fault(result->load_fault ? result->load_fault : "SELFTEST_RECHECK");
+    } else {
+        Safety_Acknowledge(&g_safety);
+        TestController_ProcessEvent(TEST_EVT_PRECHECK_PASS);
+        char sb[64];
+        size_t n = Protocol_EncodeState(sb, sizeof(sb), TEST_IDLE);
+        if (n) UART2_SendBytes((const uint8_t *)sb, (uint16_t)n);
+    }
+    return true;
 }
 
 /* ── Report sensor health at boot ────────────────────────────────── */
@@ -321,7 +329,7 @@ int main(void)
      * path stay alive so the operator can see why and recover. */
     if (sensor_st != OSBAMS_STATUS_OK) {
         Fault("SENSOR_INIT");
-    } else if (!RunSelfChecks()) {
+    } else if (!RunSelfChecks(true)) {
         Fault("SELFTEST_BOOT");
     } else {
         TestController_ProcessEvent(TEST_EVT_PRECHECK_PASS);
@@ -331,6 +339,8 @@ int main(void)
 
     /* 8. Main loop */
     uint32_t last_recovery_ms = 0;
+    uint32_t frame_sequence = 0;
+    bool ack_pending = false;
     g_test_start_ms = Tick_GetMs();     /* boot-time value; reset again on
                                           * entering DISCHARGING below */
     test_state_t prev_state = TestController_GetState();
@@ -360,24 +370,21 @@ int main(void)
 
         /* ── E-stop: every iteration, before anything else ────────── */
         Estop_Poll();
+        if (Estop_IsTripped()) ack_pending = false;
         if (Estop_IsTripped() && state != TEST_ESTOP) {
             EnterEstop();
             state = TEST_ESTOP;
         }
 
-        /* ── Contactor supervision: commanded OFF but AUX ON = welded.
-         * Only meaningful when we believe the load is off; the ON-path
-         * confirmation happens inside Load_Enable() itself. ────────── */
-        if (!Load_IsEnabled() && state != TEST_FAULT && state != TEST_ESTOP) {
-            if (Load_ConfirmOffByCurrent(g_measure.latest.current_ma)
-                    == OSBAMS_STATUS_LOAD_STUCK) {
-                Fault("CONTACTOR_WELDED");
-                state = TEST_FAULT;
-            }
-        }
+        /* Supervise PC9 even between acquisitions. */
+        if (state != TEST_FAULT && state != TEST_ESTOP && SwitchedVoltageWhileOff())
+            Fault("SWITCHED_VOLTAGE_PRESENT");
 
         /* ── Operator commands (ACK) ──────────────────────────────── */
-        PollOperatorCommand();
+        PollOperatorCommand(&ack_pending);
+        bool sample_due = AcquisitionTimer_SampleDue();
+        sample_evaluation_t result;
+        bool ack_acquired = ProcessPendingAck(&ack_pending, sample_due, &result);
         state = TestController_GetState();   /* ACK may have changed it */
 
         /* ── Periodic sensor recovery (unchanged) ─────────────────── */
@@ -387,29 +394,25 @@ int main(void)
         }
 
         /* ── Deterministic acquisition ────────────────────────────── */
-        if (!AcquisitionTimer_SampleDue()) {
+        if (!sample_due && !ack_acquired) {
             Watchdog_Refresh();
             continue;
         }
-        Watchdog_ReportHeartbeat(WD_ACQUISITION_HEARTBEAT);
+        if (sample_due) Watchdog_ReportHeartbeat(WD_ACQUISITION_HEARTBEAT);
 
-        uint64_t ts_us = (uint64_t)Tick_GetMs() * 1000ULL;
-        osbams_status_t acq = Measurement_Acquire(&g_measure, ts_us);
-        (void)acq;
+        if (!ack_acquired) result = AcquireAndEvaluate();
 
         const measurement_sample_t *s = &g_measure.latest;
 
-        /* ── Safety evaluation: runs in EVERY state, including FAULT and
-         * E_STOP — a latched system still watches its sensors. New faults
-         * while already latched are re-latched in the safety context (the
-         * controller stays where it is; E_STOP is not demoted). ─────── */
-        uint32_t elapsed_s = Tick_ElapsedMs(g_test_start_ms) / 1000;
-        fault_code_t fault = Safety_Evaluate(&g_safety, &g_limits, s, elapsed_s);
+        /* Consume the evaluation from this acquisition, including in FAULT/E_STOP. */
+        fault_code_t fault = result.safety_fault;
         Watchdog_ReportHeartbeat(WD_SAFETY_HEARTBEAT);
         Watchdog_ReportHeartbeat(WD_CONTROLLER_HEARTBEAT);
 
-        if (fault != FAULT_NONE && g_safety.fault_latched
-            && state != TEST_FAULT && state != TEST_ESTOP) {
+        if (result.load_fault && state != TEST_FAULT && state != TEST_ESTOP) {
+            Fault(result.load_fault);
+        } else if (fault != FAULT_NONE && g_safety.fault_latched
+                   && state != TEST_FAULT && state != TEST_ESTOP) {
             char fb[32];
             snprintf(fb, sizeof(fb), "FAULT_%d", (int)fault);
             Fault(fb);
@@ -418,8 +421,9 @@ int main(void)
 
         /* ── Telemetry frame (CRC-protected, carries the state name) ── */
         char frame[PROTOCOL_FRAME_MAX];
+        uint16_t flags = Protocol_TelemetryFlags(s, fault, result.load_fault != NULL);
         size_t n = Protocol_EncodeData(frame, sizeof(frame), s,
-                                       TestController_GetState());
+                                       TestController_GetState(), ++frame_sequence, flags);
         if (n) UART2_SendBytes((const uint8_t *)frame, (uint16_t)n);
     }
 }
