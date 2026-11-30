@@ -1,6 +1,6 @@
 # OSBAMS Rev.3 implementation status
 
-Updated: 2026-11-29
+Updated: 2026-11-30
 
 ## Current baseline
 
@@ -27,13 +27,18 @@ qualified.
 | Real-port composition | IMPLEMENTED / TESTED | set `OSBAMS_SERIAL_PORT` explicitly; real frames are marked `REAL`, while replay/simulation remain visibly distinct |
 | Charge → rest → discharge → rest acceptance | IMPLEMENTED / TESTED | deterministic replay drives the integrated `TelemetryService` into `FuelGaugeEngine` with signed current, rest, Ah/Wh, and provenance assertions |
 | Firmware telemetry and host tests | IMPLEMENTED / TESTED | protocol fields, aligned v1 flag map, sensor validity, signed power, INA228 calibration/decoding, E-stop naming, default-off actuation gate, contactor fail-safe host behavior, and recovery tests |
+| Host accumulator qualification | IMPLEMENTED / TESTED | invalid samples break Pi integration, long gaps are excluded, sequence-invalid MCU counters are withheld, and accumulator invalidity is latched for the run |
+| Device clock wrap | IMPLEMENTED / TESTED | one accepted uint32 millisecond wrap integrates modular elapsed time and keeps rest/history timing monotonic |
+| Replay safety boundary | IMPLEMENTED / TESTED | bare E_STOP replay retains a hardware-fault event and interrupts an active dashboard run |
+| Restart reconciliation | IMPLEMENTED / TESTED | orphaned tests are closed as interrupted with no fabricated capacity or SOH; the estimator starts fresh after restart |
+| Evidence reporting | IMPLEMENTED / TESTED | PDF report includes persisted reading count, CRC/source-valid counts, quality labels, calibration identity, and explicit SOH unavailable state |
 | Published audit handoff | RECEIVED / SELECTIVE | `Private@f705b854f0485882bcf54009c55e30a05b2a108b`; source findings were read without merging the audit branch |
 | Physical validation | BLOCKED | no physical STM32/battery/instrument evidence is available here |
 | Charger/load safety qualification | BLOCKED | existing Rev.2 instructions still prohibit release and automation |
 
 ## Verification run
 
-- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 404 passed.
+- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 412 passed, 1 third-party warning.
 - The two published SOH regressions pass unchanged in the integration suite:
   missing energy reference leaves persisted/displayed SOH null, and selecting
   a new battery clears the prior SOH card.
@@ -42,15 +47,16 @@ qualified.
   telemetry remains unavailable and actuation controls remain disabled.
 - Hardware validation — not performed.
 
-The full test run may emit one third-party pytest deprecation warning. No
-battery was energized and no charger or electronic-load output was enabled.
+The full test run may emit one third-party pytest deprecation warning. A
+repository-root pytest invocation also discovers optional KiCad `pcbnew` and
+standalone-package modules; those are not part of the project `tests/` command.
+No battery was energized and no charger or electronic-load output was enabled.
 
 ## Known qualification gaps
 
 The implementation is ready to consume genuine frames when an explicitly
 configured and independently verified STM32 link is available, but this run
-does not prove field hardware behavior. Review follow-ups remain for exact
-bare-envelope replay of E_STOP/time-jump evidence, a few legacy rest/cycle
-qualification edge cases, current-trip debounce policy, accumulator behavior
-on sensor faults, and a near-deadline firmware ACK/conversion timing case.
+does not prove field hardware behavior. Review follow-ups remain for a few
+legacy rest/cycle qualification edge cases, current-trip debounce policy, and
+the absence of a target STM32 build project/linker/startup in this workspace.
 These are recorded as qualification work, not release evidence.

@@ -1,14 +1,14 @@
 # Raspberry Pi 5 deployment and operations evidence
 
-Source baseline is `codex/rev3-parallel-integration` at
-`bb44f303c14c9a008a40fd44468ecbd43564b3bd`. Keep the battery power path
+Source baseline is `codex/rev3-parallel-integration` at the current local
+integration checkpoint. Keep the battery power path
 isolated and charger/load outputs disabled for software and display checks.
 
 ## Evidence and outstanding checks
 
 | Area | Evidence at this baseline |
 | --- | --- |
-| x86_64 software | Python 3.12.14 and PySide6 6.12.0. The offscreen Python suite passed 404 tests with one third-party deprecation warning. Serial lifecycle tests use fake transports and clocks. The no-port launcher reached the Qt event loop on a disposable copy. |
+| x86_64 software | Python 3.12.14 and PySide6 6.12.0. The offscreen project suite passed 412 tests with one third-party deprecation warning. Serial lifecycle tests use fake transports and clocks. The no-port launcher reached the Qt event loop on a disposable copy. |
 | Raspberry Pi 5 / ARM64 | Unverified. Record the Pi OS image, architecture, Python and package versions, Qt platform, launch result, and writable-path checks on the target. |
 | Touchscreen | Unverified. On the installed display, check resolution, scaling, rotation, touch alignment, and access to every needed control, prompt, and file dialog. |
 | Physical STM32 link | Unverified. With the power path isolated, record controller/firmware identity, USB adapter identity, frame versions, CRC and sequence evidence, and observed no-port, stale, unplug, and reconnect behavior. |
@@ -164,17 +164,16 @@ PY
   qualifying samples for the same battery and stream at
   `abs(current) <= 0.10 A`. This latch lives only in the running process.
 - Closing the window stops the serial reader. Startup initializes and
-  migrates the DB and starts a fresh dashboard. It does not resume, close,
-  or mark old tests aborted. A test interrupted before finalization can
-  leave a row with `tests.ended_at IS NULL`. Restart also loses the
-  in-memory run state and load-off latch.
+  migrates the DB, marks any prior `tests.ended_at IS NULL` rows
+  `INTERRUPTED: application restart; no completion evidence recorded`, and
+  starts a fresh dashboard. It does not resume the estimator, infer capacity,
+  or create SOH. Restart also loses the in-memory run state and load-off
+  latch.
 - After a crash, power loss, or window close during a test, establish and
   independently verify load-off and power-path isolation before relying on
-  the app. Preserve the database and review open rows on a read-only copy
-  with `SELECT test_id, battery_id, started_at, test_type FROM tests WHERE ended_at IS NULL;`.
-  Record the interruption with the test ID, retain the row as incomplete,
-  and exclude it from completed-run qualification. Once authorized to
-  proceed, select the verified battery and acquire fresh qualified real
+  the app. Preserve the database and review the interrupted rows on a
+  read-only copy. The interrupted row remains excluded from completed-run
+  qualification; select the verified battery and acquire fresh qualified real
   telemetry before beginning a new test.
 
 ## Pre-energization safety checklist
