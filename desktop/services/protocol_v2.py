@@ -2,7 +2,7 @@
 
 Purpose: carry what the three-way capacity cross-check needs — the independent ADC voltage, the INA228's own charge/energy
 accumulators, the STM32's own numerical integration, an acquisition counter and a sensor-status word — while staying
-backward compatible with protocol v1 (`services/protocol.py` is untouched and still authoritative for v1).
+backward compatible with protocol v1 (`services/protocol.py` defines the common fields).
 
     OSBAMS,2,<seq>,<tick_ms>,<V_mV>,<I_mA>,<P_mW>,<T_C10>,<flags>,<state>,
            <V_adc_mV>,<Q_ina_uAh>,<Q_mcu_uAh>,<E_ina_uWh>,<E_mcu_uWh>,<acq_count>,<sensor_status>,<CRC16>
@@ -38,7 +38,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from services import protocol as v1
+from . import protocol as v1
 
 PROTOCOL_VERSION_V2 = 2
 DATA_FIELD_COUNT_V2 = 18
@@ -85,14 +85,16 @@ class ParseResultV2:
     is_info: bool = False
     info_type: str = ""
     info_data: tuple = ()
+    crc_valid: Optional[bool] = None
+    protocol_version: Optional[int] = None
 
     @property
     def ok(self) -> bool:
         return self.sample is not None
 
 
-def _num(text: str):
-    return None if text == NA else int(text)
+def _optional_int(text: str, bits: int) -> Optional[int]:
+    return None if text == NA else v1._wire_int(text, bits, signed=True)
 
 
 def encode_data_frame_v2(seq: int, tick_ms: int, voltage_mv: int, current_ma: int, power_mw: int, temp_c10: int,
@@ -106,31 +108,40 @@ def encode_data_frame_v2(seq: int, tick_ms: int, voltage_mv: int, current_ma: in
 
 def parse_any(line: str, strict_crc: bool = True) -> ParseResultV2:
     """Parse a v2 frame, or fall back to v1 (fields 10..16 reported unavailable). Never silently discards a line."""
-    t = line.strip()
-    parts = t.split(",")
-    if len(parts) >= 2 and parts[0] == v1.FRAME_PREFIX and parts[1] == str(PROTOCOL_VERSION_V2):
-        if len(parts) != DATA_FIELD_COUNT_V2:
-            return ParseResultV2(error=f"field count {len(parts)}, expected {DATA_FIELD_COUNT_V2}")
-        body = ",".join(parts[:-1])
-        try:
-            crc_rx = int(parts[-1], 16)
-        except ValueError:
-            return ParseResultV2(error=f"CRC field not hex: {parts[-1]!r}")
-        crc_calc = v1.crc16(body.encode("ascii"))
-        valid = crc_rx == crc_calc
-        if strict_crc and not valid:
-            return ParseResultV2(error=f"CRC mismatch: got {crc_rx:04X}, computed {crc_calc:04X}")
-        if parts[9] not in v1.STATES:
-            return ParseResultV2(error=f"unknown state {parts[9]!r}")
-        try:
-            base = v1.OsbamsSample(protocol_version=2, sequence=int(parts[2]), tick_ms=int(parts[3]), voltage_mv=int(parts[4]),
-                                   current_ma=int(parts[5]), power_mw=int(parts[6]), temp_c10=int(parts[7]), flags=int(parts[8]),
-                                   state=parts[9], crc_valid=valid)
-            return ParseResultV2(sample=OsbamsSampleV2(base, _num(parts[10]), _num(parts[11]), _num(parts[12]),
-                                                       _num(parts[13]), _num(parts[14]), int(parts[15]), int(parts[16])))
-        except ValueError as e:
-            return ParseResultV2(error=f"bad integer field: {e}")
-    r = v1.parse_frame(line, strict_crc=strict_crc)
-    if r.sample is not None:
-        return ParseResultV2(sample=OsbamsSampleV2(r.sample))
-    return ParseResultV2(error=r.error, is_info=r.is_info, info_type=r.info_type or "", info_data=tuple(r.info_data or ()))
+    parts = line.rstrip("\r\n").split(",")
+    if parts[:2] != [v1.FRAME_PREFIX, str(PROTOCOL_VERSION_V2)]:
+        result = v1.parse_frame(line, strict_crc=strict_crc)
+        return ParseResultV2(
+            sample=OsbamsSampleV2(result.sample) if result.sample is not None else None,
+            error=result.error, is_info=result.is_info, info_type=result.info_type or "",
+            info_data=tuple(result.info_data or ()), crc_valid=result.crc_valid,
+            protocol_version=result.protocol_version,
+        )
+
+    version = PROTOCOL_VERSION_V2
+    if not line.isascii():
+        return ParseResultV2(error="non-ASCII frame", protocol_version=version)
+    if len(parts) != DATA_FIELD_COUNT_V2:
+        return ParseResultV2(error=f"field count {len(parts)}, expected {DATA_FIELD_COUNT_V2}",
+                             protocol_version=version)
+    try:
+        crc_valid, crc_error = v1._check_crc(parts)
+    except ValueError as exc:
+        return ParseResultV2(error=str(exc), crc_valid=False, protocol_version=version)
+    if strict_crc and crc_error:
+        return ParseResultV2(error=crc_error, crc_valid=False, protocol_version=version)
+    try:
+        base = v1._parse_sample(parts, version, crc_valid)
+        sample = OsbamsSampleV2(
+            base,
+            v_adc_mv=_optional_int(parts[10], 32),
+            q_ina_uah=_optional_int(parts[11], 64),
+            q_mcu_uah=_optional_int(parts[12], 64),
+            e_ina_uwh=_optional_int(parts[13], 64),
+            e_mcu_uwh=_optional_int(parts[14], 64),
+            acq_count=v1._wire_int(parts[15], 32),
+            sensor_status=v1._wire_int(parts[16], 16),
+        )
+    except ValueError as exc:
+        return ParseResultV2(error=str(exc), crc_valid=crc_valid, protocol_version=version)
+    return ParseResultV2(sample=sample, crc_valid=crc_valid, protocol_version=version)
