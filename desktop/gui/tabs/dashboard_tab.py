@@ -35,6 +35,14 @@ from equipment.drivers import Manual6060B
 from gui.limit_panel import LimitPanel
 from services.battery_profiles import profile_from_battery
 from services.run_persistence import save_run_results
+from services.battery_intelligence import (
+    BatteryHealthEngine,
+    CycleAccounting,
+    FuelGaugeEngine,
+    HealthEvidence,
+    MeasurementQuality,
+    snapshot_from_protocol,
+)
 from services.test_orchestrator import (CapacityTest, DcirTest, Phase, Sample,
                                         RunConfig)
 
@@ -244,6 +252,11 @@ class DashboardTab(QWidget):
         self._orch = None
         self._stop_pending = False
         self._load = Manual6060B()
+        self._fuel_gauge: FuelGaugeEngine | None = None
+        self._cycle_accounting = CycleAccounting()
+        self._last_gauge_snapshot = None
+        self._battery_telemetry_id: str | None = None
+        self._health_engine = BatteryHealthEngine()
 
         self._t  = deque(maxlen=MAX_POINTS)
         self._v  = deque(maxlen=MAX_POINTS)
@@ -328,11 +341,14 @@ class DashboardTab(QWidget):
         self._c_ah   = MetricCard("CAPACITY",    "Ah",  "#0284c7")
         self._c_wh   = MetricCard("ENERGY",      "Wh",  "#0284c7")
         self._c_time = MetricCard("RUNTIME",     "s",   "#6b7280")
+        self._c_rate = MetricCard("C-RATE",       "C",   "#7c3aed")
+        self._c_eta  = MetricCard("TIME LEFT",    "h",   "#6b7280")
 
         for idx, card in enumerate([
             self._c_v, self._c_i, self._c_p,
             self._c_t, self._c_soc, self._c_soh,
             self._c_ah, self._c_wh, self._c_time,
+            self._c_rate, self._c_eta,
         ]):
             cards_grid.addWidget(card, idx // 3, idx % 3)
 
@@ -390,6 +406,11 @@ class DashboardTab(QWidget):
         # ── Row 3: AI panel ────────────────────────────────────────────
         self.ai_panel = AIPanel()
         root.addWidget(self.ai_panel)
+        self._telemetry_status_lbl = QLabel(
+            "SOC: UNAVAILABLE — qualified capacity and trusted initial reference required")
+        self._telemetry_status_lbl.setWordWrap(True)
+        self._telemetry_status_lbl.setStyleSheet("color:#6b7280; font-size:11px;")
+        root.addWidget(self._telemetry_status_lbl)
 
     def _make_plot(self, title: str, color: str) -> pg.PlotWidget:
         pw = pg.PlotWidget(title=title)
@@ -412,6 +433,7 @@ class DashboardTab(QWidget):
         self.ai_panel.reset()
         self.gauge.set_health(0, "—", "Register and test a battery")
         self._batt, self._profile = get_battery(battery_id), None
+        self._configure_fuel_gauge()
         try:
             self._profile = profile_from_battery(self._batt or {})
             # Before OCV is known, show the worst case: the profile's maximum voltage.
@@ -421,6 +443,30 @@ class DashboardTab(QWidget):
             self.prompt_lbl.setText(f"No test profile: {e}")
 
     # ── Test lifecycle ────────────────────────────────────────────────
+
+    def _configure_fuel_gauge(self):
+        """Bind estimator state to the selected physical battery identity.
+
+        Rated/nameplate capacity is deliberately not used here.  Only the
+        explicit qualified-capacity field can enable SOC and C-rate display.
+        """
+        batt = self._batt or {}
+        self._battery_telemetry_id = str(batt.get("osbams_id") or self._battery_id) \
+            if self._battery_id is not None else None
+        self._fuel_gauge = FuelGaugeEngine(
+            self._battery_telemetry_id,
+            batt.get("capacity_usable_ah"),
+            initial_soc_pct=batt.get("soc_initial_pct"),
+            initial_soc_source=batt.get("soc_initial_source"),
+        )
+        self._cycle_accounting.reset()
+        self._last_gauge_snapshot = None
+        self._c_soc.set_value("N/A")
+        self._c_soh.set_value("N/A")
+        self._c_rate.set_value("N/A")
+        self._c_eta.set_value("N/A")
+        self._telemetry_status_lbl.setText(
+            "SOC: UNAVAILABLE — qualified capacity and trusted initial reference required")
 
     def _start_test(self):
         if self._battery_id is None:
@@ -443,6 +489,7 @@ class DashboardTab(QWidget):
         self._total_ah = self._total_wh = 0.0
         self._max_temp = -999.0; self._v_min = 999_999; self._v_max = 0
         self._samples.clear()
+        self._configure_fuel_gauge()
         for b in [self._t, self._v, self._i, self._pw, self._tp]: b.clear()
 
         dcir = self.mode_combo.currentIndex() == 1
@@ -462,7 +509,15 @@ class DashboardTab(QWidget):
 
         self._reader = SerialReader(port)
         self._reader.sample_received.connect(self._on_sample)
-        self._reader.error_occurred.connect(self._on_error)
+        # `frame_error` reports malformed telemetry without stopping a test;
+        # `connection_lost` is the stop-worthy signal.  Keep the fallback for
+        # older test doubles and integrations.
+        if hasattr(self._reader, "frame_error"):
+            self._reader.frame_error.connect(self._on_frame_error)
+        if hasattr(self._reader, "connection_lost"):
+            self._reader.connection_lost.connect(self._on_error)
+        elif hasattr(self._reader, "error_occurred"):
+            self._reader.error_occurred.connect(self._on_error)
         self._reader.start()
 
         self.start_btn.setEnabled(False)
@@ -545,8 +600,10 @@ class DashboardTab(QWidget):
         # The orchestrator's trapezoidal Ah/Wh over the loaded phase is authoritative.
         ah = res.capacity_ah if res else self._total_ah
         wh = res.energy_wh if res else self._total_wh
-        rated_ah = batt.get("capacity_rated_ah") or ah
-        rated_wh = batt.get("energy_rated_wh")   or wh
+        # Nameplate values may inform the legacy assessment, but they are not
+        # silently substituted as measured SOH references.
+        rated_ah = batt.get("capacity_rated_ah") or 0.0
+        rated_wh = batt.get("energy_rated_wh")   or 0.0
         phys = batt.get("physical_score", 8)
         sag_mv = int(round(res.initial_sag_v * 1000)) if res and res.initial_sag_v else 0
         cutoff = self._profile.cutoff_voltage_v if self._profile else 0.0
@@ -565,7 +622,7 @@ class DashboardTab(QWidget):
 
         t0 = self._samples[0][0]
         t1 = self._samples[-1][0]
-        soh = round((wh / rated_wh) * 100, 1) if rated_wh > 0 else 0.0
+        soh = None
 
         end_test(
             test_id           = self._test_id,
@@ -580,9 +637,31 @@ class DashboardTab(QWidget):
             min_voltage_mv    = self._v_min,
         )
 
-        # Update gauge + AI
-        self.gauge.set_health(result.total_score, result.grade,
-                              result.recommendation)
+        # The legacy score is an assessment aid, not a battery-health claim.
+        # SOH is calculated only from explicit reference evidence and a
+        # verified, qualified cycle.
+        reference_ah = batt.get("capacity_reference_ah")
+        reference_wh = batt.get("energy_reference_wh")
+        health = self._health_engine.evaluate(HealthEvidence(
+            measured_capacity_ah=ah,
+            reference_capacity_ah=reference_ah,
+            measured_discharge_energy_wh=wh,
+            reference_energy_wh=reference_wh,
+            temperature_c=self._max_temp if self._max_temp > -900 else None,
+            c_rate=(res.commanded_current_a / reference_ah)
+            if res and res.commanded_current_a and reference_ah else None,
+            qualified_cycle=bool(reference_ah and res and res.phase == "COMPLETE"),
+            measurement_quality=MeasurementQuality.VERIFIED
+            if getattr(getattr(self, "_cal", None), "calibration_id", None) else MeasurementQuality.UNAVAILABLE,
+            history_cycles=1,
+        ))
+        if health.capacity_soh_pct is None or not health.grade_available:
+            self.gauge.set_health(0, "—", "SOH unavailable — qualified reference cycle required")
+            self._c_soh.set_value("N/A")
+        else:
+            self.gauge.set_health(round(health.capacity_soh_pct), health.health_grade,
+                                  "Capacity-based SOH from qualified evidence")
+            self._c_soh.set_value(f"{health.capacity_soh_pct:.1f}")
 
         reasons = []
         bd = result.breakdown
@@ -595,11 +674,7 @@ class DashboardTab(QWidget):
         if not reasons:
             reasons.append("All parameters within expected range.")
 
-        self.ai_panel.update_analysis(
-            result.total_score, result.grade,
-            ah, rated_ah, self._max_temp, reasons)
-
-        self._c_soh.set_value(f"{soh:.0f}")
+        self.ai_panel.reset()
 
     # ── Incoming sample ───────────────────────────────────────────────
 
@@ -607,10 +682,16 @@ class DashboardTab(QWidget):
     def _on_sample(self, s: OsbamsSample):
         self._feed_orchestrator(s)
         t_s = s.time_s
-        if self._last_tick_s is not None:
-            dt = t_s - self._last_tick_s
-            self._total_ah += abs(s.current_a) * dt / 3600.0
-            self._total_wh += abs(s.power_w)   * dt / 3600.0
+        telemetry = snapshot_from_protocol(
+            s, battery_id=self._battery_telemetry_id)
+        snapshot = self._fuel_gauge.ingest(telemetry) if self._fuel_gauge else None
+        if snapshot is not None:
+            self._last_gauge_snapshot = snapshot
+            self._cycle_accounting.update_from_snapshot(snapshot)
+            # These legacy fields are used by the existing run persistence;
+            # keep them discharge-positive and never integrate absolute charge.
+            self._total_ah = snapshot.discharged_ah
+            self._total_wh = snapshot.discharged_wh
         self._last_tick_s = t_s
 
         self._max_temp = max(self._max_temp, s.temp_c)
@@ -621,20 +702,37 @@ class DashboardTab(QWidget):
 
         if self._test_id:
             insert_reading(self._test_id, s.tick_ms, s.voltage_mv,
-                           s.current_ma, s.power_mw, s.temp_c10)
-
-        # SOC estimate: simple voltage-based linear map (36V system)
-        # Replace with OCV lookup table for your chemistry later
-        v_min_full, v_max_full = 30000, 42000
-        soc = max(0, min(100, int(
-            (s.voltage_mv - v_min_full) / (v_max_full - v_min_full) * 100)))
+                           s.current_ma, s.power_mw, s.temp_c10,
+                           sequence=s.sequence,
+                           protocol_version=s.protocol_version,
+                           crc_valid=s.crc_valid,
+                           flags=s.flags,
+                           source_quality=None if snapshot is None else snapshot.soc_quality.value,
+                           source_valid=None if snapshot is None else not snapshot.stale,
+                           snapshot=snapshot)
 
         # Update metric cards
         self._c_v.set_value(f"{s.voltage_v:.3f}")
         self._c_i.set_value(f"{s.current_a:.3f}")
         self._c_p.set_value(f"{s.power_w:.2f}")
         self._c_t.set_value(f"{s.temp_c:.1f}")
-        self._c_soc.set_value(str(soc))
+        if snapshot is None or snapshot.soc_pct is None:
+            self._c_soc.set_value("N/A")
+            self._c_rate.set_value("N/A")
+            self._c_eta.set_value("N/A")
+            self._telemetry_status_lbl.setText(
+                "SOC: UNAVAILABLE — voltage is not used as a universal fuel gauge")
+        else:
+            uncertainty = snapshot.soc_uncertainty_pct or 0.0
+            self._c_soc.set_value(f"{snapshot.soc_pct:.1f} ±{uncertainty:.1f}")
+            self._c_rate.set_value(
+                "N/A" if snapshot.c_rate is None else f"{snapshot.c_rate:.3f}")
+            eta = snapshot.time_to_empty_s if snapshot.mode.value == "DISCHARGING" \
+                else snapshot.time_to_full_s
+            self._c_eta.set_value("N/A" if eta is None else f"{eta / 3600.0:.1f}")
+            self._telemetry_status_lbl.setText(
+                f"SOC: {snapshot.soc_quality.value} · mode: {snapshot.mode.value} · "
+                f"charged {snapshot.charged_ah:.3f} Ah / discharged {snapshot.discharged_ah:.3f} Ah")
         self._c_ah.set_value(f"{self._total_ah:.3f}")
         self._c_wh.set_value(f"{self._total_wh:.2f}")
         self._c_time.set_value(f"{t_s:.0f}")
@@ -671,6 +769,12 @@ class DashboardTab(QWidget):
     def _on_error(self, msg: str):
         QMessageBox.critical(self, "Serial Error", msg)
         self._stop_test()
+
+    @Slot(str)
+    def _on_frame_error(self, msg: str):
+        """Record malformed telemetry without treating it as a measurement."""
+        self._telemetry_status_lbl.setText(
+            f"Telemetry warning: {msg} · cumulative values exclude invalid frames")
 
     def _export_csv(self):
         if not self._samples: return

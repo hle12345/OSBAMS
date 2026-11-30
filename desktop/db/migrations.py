@@ -125,7 +125,38 @@ def migrate():
     for col, defn in [("connector_type", "TEXT"), ("profile_key", "TEXT"), ("passport_notes", "TEXT")]:
         if _add_col(c, "batteries", col, defn):
             added.append(f"batteries.{col}")
-    for col, defn in [("voltage_adc_mv", "INTEGER"), ("flags", "INTEGER")]:     # filled once the protocol carries them
+    # Live fuel-gauge qualification.  Rated/nameplate capacity is deliberately
+    # kept separate: it is not sufficient to initialize SOC or calculate a
+    # C-rate for an unidentified or unqualified pack.
+    for col, defn in [
+        ("capacity_usable_ah", "REAL"),
+        ("capacity_reference_ah", "REAL"),
+        ("energy_reference_wh", "REAL"),
+        ("capacity_reference_source", "TEXT"),
+        ("capacity_quality", "TEXT"),
+        ("soc_initial_pct", "REAL"),
+        ("soc_initial_source", "TEXT"),
+    ]:
+        if _add_col(c, "batteries", col, defn):
+            added.append(f"batteries.{col}")
+    for col, defn in [
+        ("voltage_adc_mv", "INTEGER"),
+        ("flags", "INTEGER"),
+        ("sequence", "INTEGER"),
+        ("protocol_version", "INTEGER"),
+        ("crc_valid", "INTEGER"),
+        ("source_quality", "TEXT"),
+        ("source_valid", "INTEGER"),
+        ("soc_pct", "REAL"),
+        ("soc_uncertainty_pct", "REAL"),
+        ("operating_mode", "TEXT"),
+        ("charged_ah", "REAL"),
+        ("discharged_ah", "REAL"),
+        ("charged_wh", "REAL"),
+        ("discharged_wh", "REAL"),
+        ("time_to_empty_s", "REAL"),
+        ("time_to_full_s", "REAL"),
+    ]:     # filled once the protocol carries them
         if _add_col(c, "readings", col, defn):
             added.append(f"readings.{col}")
     c.execute("""

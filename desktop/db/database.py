@@ -73,7 +73,16 @@ def init_db():
             connector_condition TEXT,       -- connector + wiring condition
             safety_status       TEXT        -- OK / Quarantine / Hold / Pending
                                     DEFAULT 'Pending',
-            physical_notes      TEXT        -- freeform general notes
+            physical_notes      TEXT,       -- freeform general notes
+
+            -- Qualified live-estimator references (never inferred from voltage)
+            capacity_usable_ah       REAL,
+            capacity_reference_ah    REAL,
+            energy_reference_wh      REAL,
+            capacity_reference_source TEXT,
+            capacity_quality         TEXT,
+            soc_initial_pct          REAL,
+            soc_initial_source       TEXT
         )
     """)
 
@@ -108,7 +117,23 @@ def init_db():
             current_ma  INTEGER NOT NULL,
             power_mw    INTEGER NOT NULL,
             temp_c10    INTEGER NOT NULL,
-            sampled_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+            sampled_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+            sequence    INTEGER,
+            protocol_version INTEGER,
+            crc_valid   INTEGER,
+            voltage_adc_mv INTEGER,
+            flags       INTEGER,
+            source_quality TEXT,
+            source_valid INTEGER,
+            soc_pct REAL,
+            soc_uncertainty_pct REAL,
+            operating_mode TEXT,
+            charged_ah REAL,
+            discharged_ah REAL,
+            charged_wh REAL,
+            discharged_wh REAL,
+            time_to_empty_s REAL,
+            time_to_full_s REAL
         )
     """)
 
@@ -280,13 +305,36 @@ def get_tests_for_battery(battery_id: int) -> list:
 
 # ── Readings ──────────────────────────────────────────────────────────────────
 
-def insert_reading(test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10):
+def insert_reading(test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10,
+                   *, sequence=None, protocol_version=None, crc_valid=None,
+                   flags=None, source_quality=None, source_valid=None,
+                   snapshot=None):
+    """Persist raw telemetry plus nullable derived-estimator evidence."""
     conn = get_connection()
     conn.execute("""
         INSERT INTO readings
-            (test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10)
-        VALUES (?,?,?,?,?,?)
-    """, (test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10))
+            (test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10,
+             sequence, protocol_version, crc_valid, flags, source_quality,
+             source_valid, soc_pct, soc_uncertainty_pct, operating_mode,
+             charged_ah, discharged_ah, charged_wh, discharged_wh,
+             time_to_empty_s, time_to_full_s)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (
+        test_id, tick_ms, voltage_mv, current_ma, power_mw, temp_c10,
+        sequence, protocol_version,
+        None if crc_valid is None else int(bool(crc_valid)), flags,
+        source_quality,
+        None if source_valid is None else int(bool(source_valid)),
+        None if snapshot is None else snapshot.soc_pct,
+        None if snapshot is None else snapshot.soc_uncertainty_pct,
+        None if snapshot is None else snapshot.mode.value,
+        None if snapshot is None else snapshot.charged_ah,
+        None if snapshot is None else snapshot.discharged_ah,
+        None if snapshot is None else snapshot.charged_wh,
+        None if snapshot is None else snapshot.discharged_wh,
+        None if snapshot is None else snapshot.time_to_empty_s,
+        None if snapshot is None else snapshot.time_to_full_s,
+    ))
     conn.commit()
     conn.close()
 
