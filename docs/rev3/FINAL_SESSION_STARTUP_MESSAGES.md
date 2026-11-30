@@ -7,9 +7,10 @@ filesystem; the isolated-environment checkout procedure is in
 ## Session 2 — Electrical hardware and safety
 
 Work in the existing branch `codex/rev3-session-2-electrical-safety`, at
-`/workspace/OSBAMS/.worktrees/rev3-session-2-electrical-safety`. Verify HEAD
-`481eee2f6facd9810619b737bb86f06a06548f20`, branch identity, and a clean tree
-before editing. Read `AGENTS.md`,
+`/workspace/OSBAMS/.worktrees/rev3-session-2-electrical-safety`. Verify the
+branch tip and a clean tree before editing; its immutable source baseline is
+`c169bc5492922ae810159c41f595b1cc392af3fe` and later commits in this branch
+are coordination-only documentation syncs. Read `AGENTS.md`,
 `docs/rev3/contracts/00_INDEX.md`, `01_SYSTEM_REQUIREMENTS.md`,
 `02_ELECTRICAL_SAFETY_INTERFACES.md`, `03_PCB_PIN_ASSIGNMENTS.md`,
 `08_BOM_COMPONENT_OWNERSHIP.md`, `09_FAULT_COVERAGE_RELEASE_GATES.md`, the
@@ -36,8 +37,10 @@ review by Sessions 1, 3, 4, and 6.
 ## Session 3 — KiCad PCB and manufacturing
 
 Work in the existing branch `codex/rev3-session-3-kicad-pcb`, at
-`/workspace/OSBAMS/.worktrees/rev3-session-3-kicad-pcb`. Verify HEAD
-`9627ce7cb7e740f631b0d38e7c71468578ee274c`, branch identity, and a clean tree.
+`/workspace/OSBAMS/.worktrees/rev3-session-3-kicad-pcb`. Verify the branch tip
+and a clean tree; its immutable source baseline is
+`c169bc5492922ae810159c41f595b1cc392af3fe` and later commits in this branch
+are coordination-only documentation syncs.
 Read `AGENTS.md`, contracts `00_INDEX`, `01`, `02`, `03`, `04`, `08`, and `09`,
 the engineering source map, and the safety register from the accepted audit
 commit. Exact J13 fitv5f/fitv5g packages remain missing; recovered E005 L021
@@ -62,8 +65,10 @@ contract changes, dependencies, known source gaps, and integration advice.
 ## Session 4 — STM32 firmware
 
 Work in the existing branch `codex/rev3-session-4-stm32-firmware`, at
-`/workspace/OSBAMS/.worktrees/rev3-session-4-stm32-firmware`. Verify HEAD
-`481eee2f6facd9810619b737bb86f06a06548f20`, branch identity, and a clean tree.
+`/workspace/OSBAMS/.worktrees/rev3-session-4-stm32-firmware`. Verify the
+branch tip and a clean tree; its immutable source baseline is
+`c169bc5492922ae810159c41f595b1cc392af3fe` and later commits in this branch
+are coordination-only documentation syncs.
 Read `AGENTS.md`, contracts `00_INDEX`, `01`, `02`, `03`, `04`, `05`, and `09`,
 plus the audit source map and firmware findings. The host-testable recovery
 hardening and default-off gates are inherited; preserve them.
@@ -88,8 +93,8 @@ pin changes, affected sessions, known failures, and integration recommendation.
 
 Work in the existing branch `codex/rev3-session-5-pi-battery-intelligence`, at
 `/workspace/OSBAMS/.worktrees/rev3-session-5-pi-battery-intelligence`. Verify
-HEAD `481eee2f6facd9810619b737bb86f06a06548f20`, branch identity, and a clean
-tree. This branch inherits both SOH fixes (`a536cdb`, `374f3d9`) and the live
+the branch tip and a clean tree; its immutable source baseline is
+`c169bc5492922ae810159c41f595b1cc392af3fe`. This branch inherits both SOH fixes (`a536cdb`, `374f3d9`) and the live
 telemetry hardening (`e35a547`); do not reset to an older source revision.
 Read `AGENTS.md`, contracts `00_INDEX`, `01`, `05`, `06`, `07`, and `09`, the
 Pi deployment runbook, and the audit Python-verification handoff.
