@@ -144,10 +144,10 @@ class TestHealthAndEfficiency(unittest.TestCase):
 
     def test_efficiency_requires_complete_cycle(self):
         accounting = CycleAccounting()
-        accounting.charged_ah = 2.0
-        accounting.discharged_ah = 1.8
-        accounting.charged_wh = 84.0
-        accounting.discharged_wh = 72.0
+        gauge = FuelGaugeEngine("BAT-1", None, config=EstimatorConfig(rest_stability_window_s=1))
+        for t, current in enumerate((-2, -2, 0, 0, 1.35, 1.35, 0, 0)):
+            voltage = 42 if current < 0 else 40
+            accounting.update_from_snapshot(gauge.ingest(sample(t, current, voltage)))
         provisional = accounting.snapshot()
         self.assertTrue(provisional.provisional)
         self.assertIsNone(provisional.energy_efficiency_pct)

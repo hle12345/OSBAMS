@@ -81,6 +81,8 @@ def assess(calibration: Optional[CalibrationProfile], totals: Optional[Mapping[s
         add("Calibration age", age, limits.max_cal_age_days, "days", age <= limits.max_cal_age_days)
         for label, fit in (("Voltage calibration residual", calibration.voltage), ("Current calibration residual", calibration.current)):
             pct = fit.max_residual_pct
+            if fit.n < 2 or pct is None:
+                reasons.append(f"{label} requires a fit with at least two points and a measured residual")
             add(label, pct, limits.max_cal_residual_pct, "%", None if pct is None else pct <= limits.max_cal_residual_pct,
                 "" if pct is not None else "no non-zero reference points")
         z = calibration.zero_current_offset_a
