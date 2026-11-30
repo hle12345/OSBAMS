@@ -121,6 +121,10 @@ class FuelGaugeSnapshot:
     battery_matched: bool = False
     power_measured: bool = False
     stream_epoch: int = 0
+    # Elapsed time in the currently qualified derived operating mode.  This is
+    # deliberately separate from ``elapsed_s`` (which spans the usable stream)
+    # and resets at mode changes or continuity boundaries.
+    state_elapsed_s: float = 0.0
 
 
 def _finite(value: object) -> bool:
@@ -178,6 +182,7 @@ class FuelGaugeEngine:
         self._stream_epoch = 0
         self._order: Optional[tuple[Optional[int], float]] = None
         self._timeline_s: Optional[float] = None
+        self._mode_started_timeline_s: Optional[float] = None
         self._telemetry_provenance: Optional[TelemetryProvenance] = None
         self._telemetry_quality: Optional[TelemetryQuality] = None
         self._telemetry_issue: Optional[str] = None
@@ -322,6 +327,7 @@ class FuelGaugeEngine:
         self.last_sample = None
         self.last_power_w = None
         self._timeline_s = None
+        self._mode_started_timeline_s = None
         self._power_measured = False
         self.last_mode = OperatingMode.UNKNOWN
         self.rest_elapsed_s = 0.0
@@ -452,6 +458,9 @@ class FuelGaugeEngine:
         else:
             timeline_s = float(sample.timestamp_s)
 
+        if mode is not previous_mode or not integrate or self._mode_started_timeline_s is None:
+            self._mode_started_timeline_s = timeline_s
+
         if integrate and dt is not None:
             avg_i = (previous.current_a + sample.current_a) / 2.0
             previous_power = self.last_power_w if self.last_power_w is not None else previous.voltage_v * previous.current_a
@@ -562,6 +571,11 @@ class FuelGaugeEngine:
             battery_matched=self._battery_matched,
             power_measured=self._power_measured,
             stream_epoch=self._stream_epoch,
+            state_elapsed_s=(
+                max(0.0, self._timeline_s - self._mode_started_timeline_s)
+                if self._timeline_s is not None and self._mode_started_timeline_s is not None
+                else 0.0
+            ),
         )
 
 

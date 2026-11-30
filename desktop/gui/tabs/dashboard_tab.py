@@ -275,6 +275,8 @@ class DashboardTab(QWidget):
         self._battery_telemetry_id: str | None = None
         self._health_engine = BatteryHealthEngine()
         self._plot_stream = None
+        self._last_envelope: TelemetryEnvelope | None = None
+        self._calibration_id: str | None = None
         self._run_telemetry_continuous = False
         self._last_run_frame_valid = False
 
@@ -283,6 +285,13 @@ class DashboardTab(QWidget):
         self._i  = deque(maxlen=MAX_POINTS)
         self._pw = deque(maxlen=MAX_POINTS)
         self._tp = deque(maxlen=MAX_POINTS)
+        self._soc_t = deque(maxlen=MAX_POINTS)
+        self._soc = deque(maxlen=MAX_POINTS)
+        self._charged_ah = deque(maxlen=MAX_POINTS)
+        self._discharged_ah = deque(maxlen=MAX_POINTS)
+        self._charged_wh = deque(maxlen=MAX_POINTS)
+        self._discharged_wh = deque(maxlen=MAX_POINTS)
+        self._rest_v = deque(maxlen=MAX_POINTS)
 
         self._build_ui()
         self._configure_fuel_gauge()
@@ -338,6 +347,22 @@ class DashboardTab(QWidget):
         self._telemetry_event_lbl.setWordWrap(True)
         self._telemetry_event_lbl.setStyleSheet("color:#6b7280;")
         root.addWidget(self._telemetry_event_lbl)
+        self._monitor_state_lbl = QLabel("Monitor state: UNAVAILABLE")
+        self._monitor_state_lbl.setStyleSheet("color:#111827; font-weight:bold;")
+        root.addWidget(self._monitor_state_lbl)
+        self._rate_lbl = QLabel("Rate: UNAVAILABLE")
+        self._rate_lbl.setStyleSheet("color:#374151;")
+        root.addWidget(self._rate_lbl)
+        self._hardware_status_lbl = QLabel(
+            "ARM: UNAVAILABLE · CONTACTOR: UNAVAILABLE · E-STOP: NOT REPORTED"
+        )
+        self._hardware_status_lbl.setWordWrap(True)
+        self._hardware_status_lbl.setStyleSheet("color:#b45309; font-weight:bold;")
+        root.addWidget(self._hardware_status_lbl)
+        self._calibration_status_lbl = QLabel("Calibration: UNAVAILABLE · Sensor: UNAVAILABLE")
+        self._calibration_status_lbl.setWordWrap(True)
+        self._calibration_status_lbl.setStyleSheet("color:#6b7280;")
+        root.addWidget(self._calibration_status_lbl)
 
         # ── Row 1: Gauge + metrics ─────────────────────────────────────
         row1 = QHBoxLayout()
@@ -350,7 +375,8 @@ class DashboardTab(QWidget):
         gbl.addWidget(self.gauge)
         row1.addWidget(gauge_box, 2)
 
-        # Metric cards grid (3×3)
+        # Metric cards grid.  Every value is either source-qualified, explicitly
+        # estimated, or N/A; no card reuses a previous battery's value.
         cards_box = QGroupBox("Measurements")
         cards_grid = QGridLayout(cards_box)
         cards_grid.setSpacing(6)
@@ -363,6 +389,12 @@ class DashboardTab(QWidget):
         self._c_soh  = MetricCard("SOH",         "%",   "#0891b2")
         self._c_ah   = MetricCard("DISCHARGED",  "Ah",  "#0284c7")
         self._c_wh   = MetricCard("DISCHARGED",  "Wh",  "#0284c7")
+        self._c_chg_ah = MetricCard("TOTAL CHARGED", "Ah", "#0f766e")
+        self._c_chg_wh = MetricCard("TOTAL CHARGED", "Wh", "#0f766e")
+        self._c_total_ah = MetricCard("TOTAL DCHG", "Ah", "#0369a1")
+        self._c_total_wh = MetricCard("TOTAL DCHG", "Wh", "#0369a1")
+        self._c_rem_ah = MetricCard("REMAINING", "Ah", "#7c3aed")
+        self._c_rem_wh = MetricCard("REMAINING", "Wh", "#7c3aed")
         self._c_time = MetricCard("DEVICE TIME", "s",   "#6b7280")
         self._c_rate = MetricCard("C-RATE",       "C",   "#7c3aed")
         self._c_eta  = MetricCard("TIME LEFT",    "h",   "#6b7280")
@@ -370,10 +402,11 @@ class DashboardTab(QWidget):
         for idx, card in enumerate([
             self._c_v, self._c_i, self._c_p,
             self._c_t, self._c_soc, self._c_soh,
-            self._c_ah, self._c_wh, self._c_time,
-            self._c_rate, self._c_eta,
+            self._c_ah, self._c_wh, self._c_chg_ah, self._c_chg_wh,
+            self._c_total_ah, self._c_total_wh, self._c_rem_ah, self._c_rem_wh,
+            self._c_time, self._c_rate, self._c_eta,
         ]):
-            cards_grid.addWidget(card, idx // 3, idx % 3)
+            cards_grid.addWidget(card, idx // 4, idx % 4)
 
         row1.addWidget(cards_box, 5)
         root.addLayout(row1)
@@ -417,8 +450,11 @@ class DashboardTab(QWidget):
         pg.setConfigOption("foreground", "#222")
 
         graphs_box = QGroupBox("Live Graphs")
-        graphs_layout = QHBoxLayout(graphs_box)
+        graphs_layout = QVBoxLayout(graphs_box)
         graphs_layout.setSpacing(4)
+
+        primary_graphs = QHBoxLayout()
+        primary_graphs.setSpacing(4)
 
         self._gv = self._make_plot("Voltage (V)",      "#1d4ed8")
         self._gi = self._make_plot("Current (A)",      "#b91c1c")
@@ -427,7 +463,22 @@ class DashboardTab(QWidget):
 
         for g in [self._gv, self._gi, self._gp, self._gt]:
             g.setMinimumHeight(160)
-            graphs_layout.addWidget(g)
+            primary_graphs.addWidget(g)
+
+        graphs_layout.addLayout(primary_graphs)
+
+        analysis_graphs = QHBoxLayout()
+        analysis_graphs.setSpacing(4)
+        self._gsoc = self._make_plot("SOC (%)", "#7c3aed")
+        self._gthroughput_ah = self._make_plot("Charged / discharged Ah", "#0f766e")
+        self._gthroughput_ah.plot([], [], pen=pg.mkPen("#0369a1", width=2))
+        self._gthroughput_wh = self._make_plot("Charged / discharged Wh", "#15803d")
+        self._gthroughput_wh.plot([], [], pen=pg.mkPen("#b45309", width=2))
+        self._grest = self._make_plot("Rest voltage recovery (V)", "#1d4ed8")
+        for g in [self._gsoc, self._gthroughput_ah, self._gthroughput_wh, self._grest]:
+            g.setMinimumHeight(140)
+            analysis_graphs.addWidget(g)
+        graphs_layout.addLayout(analysis_graphs)
 
         root.addWidget(graphs_box)
 
@@ -484,6 +535,14 @@ class DashboardTab(QWidget):
         """
         batt = self._batt or {}
         self._battery_telemetry_id = str(batt.get("osbams_id") or self._battery_id) if batt else None
+        try:
+            from services.calibration_store import get_active
+            active_calibration = get_active()
+            self._calibration_id = None if active_calibration is None else active_calibration.calibration_id
+        except Exception:
+            # A missing calibration database/profile is a visible qualification
+            # issue, never a reason to label raw values as calibrated.
+            self._calibration_id = None
         capacity_qualified = (
             batt.get("capacity_quality") == MeasurementQuality.VERIFIED.value
             and batt.get("safety_status") == "OK"
@@ -507,6 +566,7 @@ class DashboardTab(QWidget):
         self._test_id = None
         self._last_run_frame_valid = False
         self._last_gauge_snapshot = None
+        self._last_envelope = None
         self._plot_stream = None
         self._clear_plots()
         self._clear_health()
@@ -529,8 +589,10 @@ class DashboardTab(QWidget):
         try:                                    # active calibration profile (None = raw values, flagged REVIEW REQUIRED)
             from services.calibration_store import get_active
             self._cal = get_active()
+            self._calibration_id = None if self._cal is None else self._cal.calibration_id
         except Exception:
             self._cal = None
+            self._calibration_id = None
         cls = DcirTest if dcir else CapacityTest
         self._orch = cls(self._profile, Manual6060B(),
                          RunConfig(battery_safety_status=(self._batt or {}).get("safety_status")),
@@ -780,6 +842,7 @@ class DashboardTab(QWidget):
     @Slot(object)
     def consume_telemetry(self, envelope: TelemetryEnvelope):
         """Receive an immutable envelope on the GUI thread."""
+        self._last_envelope = envelope
         previous = self._last_gauge_snapshot
         snapshot = self._fuel_gauge.ingest(envelope)
         self._last_gauge_snapshot = snapshot
@@ -790,10 +853,13 @@ class DashboardTab(QWidget):
             self._clear_plots()
             self._clear_health()
             self._plot_stream = stream
-        valid = snapshot.telemetry_quality is TelemetryQuality.VALID
-        if valid:
-            if previous is not None and previous.stale:
-                self._clear_plots()
+        valid = (
+            snapshot.telemetry_quality is TelemetryQuality.VALID
+            and not self._hardware_fault(envelope)
+        )
+        if valid and snapshot.battery_matched:
+            if previous is not None and previous.telemetry_quality is not TelemetryQuality.VALID:
+                self._plot_gap(envelope.device_time_s)
             self._plot_telemetry(envelope.device_time_s, snapshot)
         if not self._has_run_telemetry():
             self._clear_health()
@@ -860,14 +926,28 @@ class DashboardTab(QWidget):
         self._orch.log(self._orch.stop_reason)
         self._on_prompt("Cannot verify load-off from measurements — use E-stop / disconnect.")
         self._show_phase()
-        self._schedule_stop_if_done()
+        # This callback already runs from the watchdog event loop.  Finalize
+        # synchronously so the run record cannot be left owned by a tab that is
+        # about to be torn down, and so a later battery cannot inherit it.
+        self._off_timeout_host_time = time.time()
+        self._stop_test(force=True)
 
     def _has_run_telemetry(self) -> bool:
         snapshot = self._last_gauge_snapshot
         return bool(snapshot and snapshot.battery_matched and snapshot.temperature_c is not None
                     and snapshot.power_measured and snapshot.mode is not OperatingMode.CHARGING
                     and snapshot.telemetry_quality is TelemetryQuality.VALID
+                    and self._last_envelope is not None
+                    and not self._hardware_fault(self._last_envelope)
                     and snapshot.telemetry_provenance is TelemetryProvenance.REAL)
+
+    @staticmethod
+    def _hardware_fault(envelope: TelemetryEnvelope | None) -> bool:
+        if envelope is None:
+            return False
+        return ((envelope.hardware_state or "").upper() in {
+            "E_STOP", "ESTOP", "FAULT", "TRIPPED", "DISCONNECTED"
+        } or bool(envelope.flags))
 
     def _clear_health(self, *, display_value: str = "N/A"):
         self.gauge.set_health(None, "N/A", "Qualified reference cycle required")
@@ -878,8 +958,14 @@ class DashboardTab(QWidget):
         return "N/A" if value is None else format(value, spec) + unit
 
     def _render_telemetry(self, device_time_s=None):
+        envelope = self._last_envelope
         snapshot = self._last_gauge_snapshot
-        valid = snapshot is not None and snapshot.telemetry_quality is TelemetryQuality.VALID
+        hardware_fault = self._hardware_fault(envelope)
+        valid = (
+            snapshot is not None
+            and snapshot.telemetry_quality is TelemetryQuality.VALID
+            and not hardware_fault
+        )
         live = snapshot if valid else None
         matched = valid and snapshot.battery_matched
         totals = self._cycle_accounting.snapshot() if matched and snapshot.elapsed_s > 0 else None
@@ -906,6 +992,14 @@ class DashboardTab(QWidget):
             (self._c_eta, eta / 3600.0 if eta is not None else None, ".2f"),
             (self._c_ah, totals and totals.discharged_ah, ".3f"),
             (self._c_wh, totals and totals.discharged_wh, ".3f"),
+            (self._c_chg_ah, live.charged_ah if matched else None, ".3f"),
+            (self._c_chg_wh, live.charged_wh if matched else None, ".3f"),
+            (self._c_total_ah, live.discharged_ah if matched else None, ".3f"),
+            (self._c_total_wh, live.discharged_wh if matched else None, ".3f"),
+            (self._c_rem_ah, live.remaining_ah if matched else None, ".3f"),
+            # No qualified energy-per-Ah reference exists in the shared
+            # telemetry contract, so remaining Wh remains explicitly unknown.
+            (self._c_rem_wh, None, ".3f"),
         ):
             card.set_value(self._metric(value, spec))
 
@@ -916,6 +1010,7 @@ class DashboardTab(QWidget):
             if valid:
                 if source is TelemetryProvenance.REAL:
                     status += " · VERIFIED_MEASURED"
+                status += " · MEASURED TERMINAL VALUES"
                 status += f" · {snapshot.mode.value} · SOC {snapshot.soc_quality.value}"
                 if matched and not snapshot.telemetry_continuous:
                     status += " · Interrupted history"
@@ -924,6 +1019,44 @@ class DashboardTab(QWidget):
         self._telemetry_status_lbl.setText(status)
         self._telemetry_status_lbl.setToolTip(
             "SOC requires a matched battery, qualified capacity, and a trusted initial reference."
+        )
+        if live is None or hardware_fault:
+            suffix = "no qualified live sample" if live is None else "hardware fault reported"
+            self._monitor_state_lbl.setText(f"Monitor state: FAULT/DISCONNECTED · {suffix}")
+            self._rate_lbl.setText("Rate: UNAVAILABLE")
+        else:
+            mode = live.mode.value.replace("_MEASURED", "")
+            if mode == OperatingMode.REST.value:
+                mode = "REST/IDLE"
+            if self._orch is not None or self._test_id is not None:
+                mode = f"TESTING · {mode}"
+            self._monitor_state_lbl.setText(
+                f"Monitor state: {mode} · {live.state_elapsed_s:.1f} s"
+            )
+            c_rate = self._metric(rate, "+.3f", " C")
+            current = self._metric(live.current_a, "+.3f", " A")
+            power = self._metric(live.power_w, "+.2f", " W")
+            self._rate_lbl.setText(f"Rate: {current} · {power} · {c_rate}")
+
+        if envelope is None:
+            self._hardware_status_lbl.setText(
+                "ARM: UNAVAILABLE · CONTACTOR: UNAVAILABLE · E-STOP: NOT REPORTED"
+            )
+            sensor = "UNAVAILABLE"
+        else:
+            hardware_state = (envelope.hardware_state or "UNKNOWN").upper()
+            estop = "TRIPPED" if hardware_state in {"E_STOP", "ESTOP"} else "NOT REPORTED"
+            trip_flags = f"0x{envelope.flags:08X}" if envelope.flags else "NONE REPORTED"
+            self._hardware_status_lbl.setText(
+                "ARM: UNAVAILABLE · CONTACTOR: UNAVAILABLE · "
+                f"E-STOP: {estop} · HARDWARE: {hardware_state} · TRIP FLAGS: {trip_flags}"
+            )
+            sensor = getattr(envelope.sensor_validity, "name", str(envelope.sensor_validity)).upper()
+        calibration = self._calibration_id or "UNAVAILABLE"
+        self._calibration_status_lbl.setText(
+            f"Calibration profile: {calibration} · LIVE APPLY: UNAVAILABLE "
+            f"(source identity not reported) · Sensor: {sensor} · "
+            f"Freshness: {snapshot.telemetry_quality.name if snapshot is not None else 'UNAVAILABLE'}"
         )
         self._rest_lbl.setText("Rest N/A")
         if matched and snapshot.mode is OperatingMode.REST:
@@ -961,19 +1094,73 @@ class DashboardTab(QWidget):
         return ((self._gv, self._v), (self._gi, self._i),
                 (self._gp, self._pw), (self._gt, self._tp))
 
+    def _refresh_plot_widgets(self):
+        timeline = list(self._t)
+        for (plot, series) in self._plot_series():
+            plot.listDataItems()[0].setData(timeline, list(series), connect="finite")
+        analysis_timeline = list(self._soc_t)
+        self._gsoc.listDataItems()[0].setData(analysis_timeline, list(self._soc), connect="finite")
+        self._gthroughput_ah.listDataItems()[0].setData(
+            analysis_timeline, list(self._charged_ah), connect="finite")
+        self._gthroughput_ah.listDataItems()[1].setData(
+            analysis_timeline, list(self._discharged_ah), connect="finite")
+        self._gthroughput_wh.listDataItems()[0].setData(
+            analysis_timeline, list(self._charged_wh), connect="finite")
+        self._gthroughput_wh.listDataItems()[1].setData(
+            analysis_timeline, list(self._discharged_wh), connect="finite")
+        self._grest.listDataItems()[0].setData(
+            analysis_timeline, list(self._rest_v), connect="finite")
+
+    def _plot_gap(self, timestamp: float):
+        """Retain the trace while making an invalid interval non-connectable."""
+        self._t.append(timestamp)
+        for series in (self._v, self._i, self._pw, self._tp):
+            series.append(float("nan"))
+        self._soc_t.append(timestamp)
+        for series in (
+            self._soc, self._charged_ah, self._discharged_ah,
+            self._charged_wh, self._discharged_wh, self._rest_v,
+        ):
+            series.append(float("nan"))
+        self._refresh_plot_widgets()
+
     def _clear_plots(self):
         self._t.clear()
+        self._soc_t.clear()
+        self._soc.clear()
+        self._charged_ah.clear()
+        self._discharged_ah.clear()
+        self._charged_wh.clear()
+        self._discharged_wh.clear()
+        self._rest_v.clear()
         for plot, series in self._plot_series():
             series.clear()
             plot.listDataItems()[0].setData([], [])
+        for plot in (self._gsoc, self._gthroughput_ah, self._gthroughput_wh, self._grest):
+            for item in plot.listDataItems():
+                item.setData([], [])
 
     def _plot_telemetry(self, timestamp: float, snapshot: FuelGaugeSnapshot):
         self._t.append(timestamp)
-        timeline = list(self._t)
         values = (snapshot.voltage_v, snapshot.current_a, snapshot.power_w, snapshot.temperature_c)
         for (plot, series), value in zip(self._plot_series(), values):
             series.append(float("nan") if value is None else value)
-            plot.listDataItems()[0].setData(timeline, list(series), connect="finite")
+
+        # Analysis series are driven by exactly the same valid snapshots as the
+        # physical charts.  Invalid/stale envelopes never append a point, and
+        # the caller clears the series at a continuity boundary, so plots do
+        # not interpolate across an untrusted interval.
+        self._soc_t.append(timestamp)
+        self._soc.append(float("nan") if snapshot.soc_pct is None else snapshot.soc_pct)
+        self._charged_ah.append(snapshot.charged_ah)
+        self._discharged_ah.append(snapshot.discharged_ah)
+        self._charged_wh.append(snapshot.charged_wh)
+        self._discharged_wh.append(snapshot.discharged_wh)
+        self._rest_v.append(
+            snapshot.voltage_v if snapshot.mode is OperatingMode.REST and snapshot.voltage_v is not None
+            else float("nan")
+        )
+        self._refresh_plot_widgets()
 
     def _record_run(self, envelope: TelemetryEnvelope, snapshot: FuelGaugeSnapshot):
         t_s = envelope.device_time_s

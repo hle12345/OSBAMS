@@ -2,6 +2,7 @@
 import os
 import sys
 import time
+import math
 from dataclasses import replace
 from pathlib import Path
 
@@ -105,6 +106,33 @@ def test_charge_rest_discharge_rest_uses_device_clock(replay_cycle):
     assert result.energy_efficiency_pct == pytest.approx(100.0 * 950 / 1050)
     assert result.charge_path_loss_wh == 0.03
     assert result.discharge_path_loss_wh == 0.02
+
+
+def test_fuel_gauge_exposes_qualified_operating_state_elapsed_time():
+    engine = gauge(rest_window_s=10)
+    charging = engine.ingest(envelope(0, 0, -2))
+    charging_next = engine.ingest(envelope(1, 1, -2))
+    resting = engine.ingest(envelope(2, 2, 0))
+    resting_next = engine.ingest(envelope(3, 12, 0))
+    discharging = engine.ingest(envelope(4, 13, 2))
+
+    assert charging.state_elapsed_s == pytest.approx(0)
+    assert charging_next.state_elapsed_s == pytest.approx(1)
+    assert resting.state_elapsed_s == pytest.approx(0)
+    assert resting_next.state_elapsed_s == pytest.approx(10)
+    assert discharging.state_elapsed_s == pytest.approx(0)
+
+
+def test_fuel_gauge_resets_state_elapsed_after_invalid_boundary():
+    engine = gauge()
+    engine.ingest(envelope(0, 0, 0))
+    engine.ingest(envelope(1, 1, 0))
+
+    interrupted = engine.ingest(envelope(2, 2, 0, quality=TelemetryQuality.STALE))
+    resumed = engine.ingest(envelope(3, 3, 0))
+
+    assert interrupted.telemetry_quality is TelemetryQuality.STALE
+    assert resumed.state_elapsed_s == pytest.approx(0)
 
 
 @pytest.mark.parametrize(
@@ -533,6 +561,103 @@ def test_dashboard_labels_provenance_direction_and_quality(dashboard):
     tab.set_battery(2, "Other pack")
     assert tab._c_i._val_lbl.text() == "N/A"
     assert not tab._t
+
+
+def test_dashboard_live_monitor_updates_without_active_test(dashboard):
+    tab, source = dashboard
+    assert tab._test_id is None
+
+    source.envelope_received.emit(envelope(0, 0, 0.02))
+    source.envelope_received.emit(envelope(1, 1, 0.02))
+
+    assert tab._c_v._val_lbl.text() == "40.000"
+    assert tab._c_i._val_lbl.text() == "+0.020"
+    assert "REST" in tab._monitor_state_lbl.text()
+    assert "1.0 s" in tab._monitor_state_lbl.text()
+    assert len(tab._soc_t) == 2
+    assert len(tab._rest_v) == 2
+
+
+def test_dashboard_rest_keeps_measured_residual_current(dashboard):
+    tab, source = dashboard
+
+    source.envelope_received.emit(envelope(0, 0, 0.021))
+
+    assert tab._c_i._val_lbl.text() == "+0.021"
+    assert "REST" in tab._monitor_state_lbl.text()
+    assert "measured" in tab._telemetry_status_lbl.text().lower()
+
+
+def test_dashboard_directional_counters_and_battery_reset(dashboard):
+    tab, source = dashboard
+
+    source.envelope_received.emit(envelope(0, 0, -2.0))
+    source.envelope_received.emit(envelope(1, 1, -2.0))
+    source.envelope_received.emit(envelope(2, 2, 2.0))
+    source.envelope_received.emit(envelope(3, 3, 2.0))
+
+    assert float(tab._c_chg_ah._val_lbl.text()) > 0
+    assert float(tab._c_total_ah._val_lbl.text()) > 0
+    assert tab._c_chg_wh._val_lbl.text() != "N/A"
+    assert tab._c_total_wh._val_lbl.text() != "N/A"
+
+    tab.set_battery(2, "Other pack")
+    for card in (tab._c_soc, tab._c_chg_ah, tab._c_chg_wh,
+                 tab._c_total_ah, tab._c_total_wh, tab._c_rem_ah, tab._c_rem_wh):
+        assert card._val_lbl.text() == "N/A"
+    assert not tab._soc_t
+    assert not tab._rest_v
+
+
+def test_dashboard_fault_does_not_present_last_sample_as_live(dashboard):
+    tab, source = dashboard
+    source.envelope_received.emit(envelope(0, 0, 1.0))
+    points = len(tab._t)
+
+    source.envelope_received.emit(envelope(1, 1, 1.0, quality=TelemetryQuality.STALE))
+
+    assert tab._c_v._val_lbl.text() == "N/A"
+    assert tab._c_i._val_lbl.text() == "N/A"
+    assert len(tab._t) == points
+    assert "STALE" in tab._telemetry_status_lbl.text()
+    assert "FAULT/DISCONNECTED" in tab._monitor_state_lbl.text()
+
+    source.envelope_received.emit(envelope(2, 2, 1.0))
+    assert tab._c_v._val_lbl.text() == "40.000"
+    assert len(tab._t) == points + 2
+    assert any(math.isnan(value) for value in tab._v)
+
+
+def test_dashboard_hardware_fault_clears_live_cards(dashboard):
+    tab, source = dashboard
+    source.envelope_received.emit(envelope(0, 0, 1.0))
+    source.envelope_received.emit(envelope(1, 1, 1.0, hardware_state="E_STOP"))
+
+    assert tab._c_v._val_lbl.text() == "N/A"
+    assert tab._c_i._val_lbl.text() == "N/A"
+    assert "TRIPPED" in tab._hardware_status_lbl.text()
+    assert "FAULT/DISCONNECTED" in tab._monitor_state_lbl.text()
+
+
+def test_dashboard_unmatched_battery_does_not_feed_derived_charts(dashboard):
+    tab, source = dashboard
+    source.envelope_received.emit(envelope(0, 0, 1.0, battery_id="OTHER"))
+
+    assert tab._c_v._val_lbl.text() == "N/A"
+    assert tab._c_soc._val_lbl.text() == "N/A"
+    assert tab._c_chg_ah._val_lbl.text() == "N/A"
+    assert not tab._t
+    assert not tab._soc_t
+
+
+def test_dashboard_hardware_feedback_is_explicitly_unavailable(dashboard):
+    tab, source = dashboard
+    source.envelope_received.emit(envelope(0, 0, 0.0))
+
+    text = tab._hardware_status_lbl.text()
+    assert "ARM: UNAVAILABLE" in text
+    assert "CONTACTOR: UNAVAILABLE" in text
+    assert "LIVE APPLY: UNAVAILABLE" in tab._calibration_status_lbl.text()
 
 
 def test_dashboard_shows_replay_accounting_and_separate_losses(dashboard, replay_cycle):

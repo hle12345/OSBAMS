@@ -8,7 +8,7 @@ isolated and charger/load outputs disabled for software and display checks.
 
 | Area | Evidence at this baseline |
 | --- | --- |
-| x86_64 software | Python 3.12.14 and PySide6 6.12.0. The offscreen project suite passed 412 tests with one third-party deprecation warning. Serial lifecycle tests use fake transports and clocks. The no-port launcher reached the Qt event loop on a disposable copy. |
+| x86_64 software | Python 3.12.14 and PySide6 6.12.0. The offscreen project suite passed 421 tests with one third-party deprecation warning. Serial lifecycle tests use fake transports and clocks. The no-port launcher reached the Qt event loop for a deliberate 5-second smoke timeout. |
 | Raspberry Pi 5 / ARM64 | Unverified. Record the Pi OS image, architecture, Python and package versions, Qt platform, launch result, and writable-path checks on the target. |
 | Touchscreen | Unverified. On the installed display, check resolution, scaling, rotation, touch alignment, and access to every needed control, prompt, and file dialog. |
 | Physical STM32 link | Unverified. With the power path isolated, record controller/firmware identity, USB adapter identity, frame versions, CRC and sequence evidence, and observed no-port, stale, unplug, and reconnect behavior. |
