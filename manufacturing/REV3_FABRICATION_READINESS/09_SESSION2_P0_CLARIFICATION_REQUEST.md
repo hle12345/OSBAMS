@@ -37,6 +37,10 @@ Session 2 should answer each item with an exact source revision, manufacturer da
    - For INA238/shunts, Hall sensing, pack voltage and temperature, provide exact device/MPN, supply/reference domain, address, shunt value/tolerance, input protection, calibration identity, and common-cause limitations.
    - `TEMP_A/B` and PANR-342 remain observational only until the separate electrical/firmware decision is accepted; this request does not retire TC74 or authorize PC0/PC1.
 
+8. **Error-budget reconciliation**
+   - Recompute the PANR-342 divider rows from the stated assumptions before freeze. At 25 °C, with `R_NTC = 10 kΩ ±2%`, `R_TOP = 10 kΩ ±0.1%`, `ADC_FS = 4095`, and independent `±5 LSB`, the direct divider calculation gives approximately `2020.80…2073.80` codes: `9800/(9800+10010)*4095 - 5` through `10200/(10200+9990)*4095 + 5`.
+   - Reconcile this with the published `2037.25…2057.75` row, identify the original calculation's assumption, label any nominal-only or conditional result, and regenerate all affected temperature rows and guard comparisons. Do not freeze the error budget while the published table and stated tolerances disagree.
+
 ## Session 3 work that is authorized now
 
 Until the answers above are accepted, Session 3 may work only on the existing low-voltage interface candidate from `7d792d24`:
