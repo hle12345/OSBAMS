@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "measurement.h"
+#include "safety.h"
 #include "test_controller.h"
 #include "protocol_version.h"
 
@@ -21,8 +22,11 @@
 uint16_t    Protocol_Crc16(const uint8_t *d, size_t n);
 const char *Protocol_StateName(test_state_t s);
 
-size_t Protocol_EncodeData(char *out, size_t cap,
-                            const measurement_sample_t *s, test_state_t state);
+/* Maps internal acquisition and safety status to the v1 wire flag word. */
+uint16_t Protocol_TelemetryFlags(const measurement_sample_t *sample,
+                                fault_code_t fault, bool load_fault);
+size_t Protocol_EncodeData(char *out, size_t cap, const measurement_sample_t *sample,
+                           test_state_t state, uint32_t frame_sequence, uint16_t wire_flags);
 size_t Protocol_EncodeBoot(char *out, size_t cap, const char *fw_version);
 size_t Protocol_EncodeState(char *out, size_t cap, test_state_t state);
 size_t Protocol_EncodeFault(char *out, size_t cap, const char *reason);

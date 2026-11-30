@@ -204,6 +204,27 @@ osbams_status_t INA228_ReadShunt_uV(int32_t *out_uv)
     return OSBAMS_STATUS_OK;
 }
 
+osbams_status_t INA228_ReadDiagnostics(uint16_t *diag)
+{
+    if (!diag) return OSBAMS_STATUS_INVALID_ARGUMENT;
+    if (!s_ready) return OSBAMS_STATUS_NOT_READY;
+    osbams_status_t st = rd16(INA228_REG_DIAG_ALRT, diag);
+    if (st != OSBAMS_STATUS_OK) return st;
+    return (*diag & INA228_DIAG_ALRT_MEMSTAT) ? OSBAMS_STATUS_OK : OSBAMS_STATUS_SENSOR_FAILURE;
+}
+
+osbams_status_t INA228_ReadConversionReady(uint8_t *out_is_fresh)
+{
+    if (!out_is_fresh) return OSBAMS_STATUS_INVALID_ARGUMENT;
+    *out_is_fresh = 0;
+    uint16_t diag;
+    osbams_status_t st = INA228_ReadDiagnostics(&diag);
+    if (st != OSBAMS_STATUS_OK) return st;
+    if (diag & INA228_DIAG_ALRT_MATHOF) return OSBAMS_STATUS_SENSOR_FAILURE;
+    *out_is_fresh = (diag & INA228_DIAG_ALRT_CNVRF) != 0;
+    return OSBAMS_STATUS_OK;
+}
+
 osbams_status_t INA228_ReadCurrent_mA(int32_t *out_ma, uint8_t *out_is_fresh)
 {
     if (!out_ma)  return OSBAMS_STATUS_INVALID_ARGUMENT;
@@ -215,18 +236,25 @@ osbams_status_t INA228_ReadCurrent_mA(int32_t *out_ma, uint8_t *out_is_fresh)
      * what makes "N consecutive fresh readings" debounce logic in the
      * fault manager actually mean N real samples, not N polls. */
     if (out_is_fresh) {
-        uint16_t diag = 0;
-        osbams_status_t dst = rd16(INA228_REG_DIAG_ALRT, &diag);
-        if (dst != OSBAMS_STATUS_OK) return dst;
-        *out_is_fresh = (diag & INA228_DIAG_ALRT_CNVRF) ? 1U : 0U;
+        osbams_status_t st = INA228_ReadConversionReady(out_is_fresh);
+        if (st != OSBAMS_STATUS_OK) return st;
     }
 
+    int64_t na;
+    osbams_status_t st = INA228_ReadCurrent_nA(&na);
+    if (st == OSBAMS_STATUS_OK) *out_ma = (int32_t)(na / 1000000LL);
+    return st;
+}
+
+osbams_status_t INA228_ReadCurrent_nA(int64_t *out_na)
+{
+    if (!out_na) return OSBAMS_STATUS_INVALID_ARGUMENT;
+    if (!s_ready) return OSBAMS_STATUS_NOT_READY;
     int32_t code;
     osbams_status_t st = rd24(INA228_REG_CURRENT, &code, 1);  /* signed */
     if (st != OSBAMS_STATUS_OK) return st;
 
-    /* mA = code × CURRENT_LSB_nA / 1e6 */
-    *out_ma = (int32_t)(((int64_t)code * s_current_lsb_nA) / 1000000LL);
+    *out_na = (int64_t)code * s_current_lsb_nA;
     return OSBAMS_STATUS_OK;
 }
 

@@ -38,6 +38,7 @@ import signal
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "desktop"))
 from equipment.drivers import Simulator6060B
+from services.protocol import SIMULATOR_SUFFIX
 
 
 def list_profiles():
@@ -62,7 +63,7 @@ def run_stdout(profile: str, rate_ms: int, speed: float):
     sleep_s = (rate_ms / 1000.0) / speed
 
     for line in lines:
-        print(line, flush=True)
+        print(line + SIMULATOR_SUFFIX, flush=True)
         time.sleep(sleep_s)
 
     print("# OSBAMS,SIM_END,discharge complete", flush=True)
@@ -81,7 +82,7 @@ def run_port(profile: str, rate_ms: int, speed: float, port: str):
         ser.write(header.encode())
         sleep_s = (rate_ms / 1000.0) / speed
         for line in lines:
-            ser.write((line + "\r\n").encode())
+            ser.write((line + SIMULATOR_SUFFIX + "\r\n").encode())
             time.sleep(sleep_s)
         ser.write(b"# SIM_END\r\n")
         print("[Simulator] Done.", flush=True)

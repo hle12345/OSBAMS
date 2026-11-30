@@ -37,6 +37,17 @@ static int32_t apply_cal(int32_t raw, const sensor_calibration_t *cal)
     return (int32_t)(scaled + cal->offset);
 }
 
+static int64_t calibrated_current_na(int64_t raw_na, const sensor_calibration_t *cal)
+{
+    if (!cal->valid) return raw_na;
+    /* Split the gain product to retain sub-mA precision without overflowing
+     * int64. One whole mA times gain in ppm yields corrected nanoamps. */
+    const int64_t na_per_ma = 1000000;
+    int64_t whole = (raw_na / na_per_ma) * cal->slope_ppm;
+    int64_t fraction = (raw_na % na_per_ma) * cal->slope_ppm / na_per_ma;
+    return whole + fraction + cal->offset * na_per_ma;
+}
+
 /* ── Health bookkeeping ──────────────────────────────────────────────*/
 static void record_result(sensor_channel_state_t *st, osbams_status_t status)
 {
@@ -125,46 +136,58 @@ osbams_status_t SensorManager_ReadAll(sensor_manager_t *mgr,
     if (!mgr->initialized) return OSBAMS_STATUS_NOT_READY;
 
     mgr->read_cycles++;
-    out->fault_mask = 0;
+    *out = (sensor_reading_t){ .fault_mask = SENSOR_CHANNEL_FAULT_MASK };
 
     osbams_status_t st;
     int32_t raw32;
     int16_t raw16;
+    uint16_t diag = 0;
+    osbams_status_t ina_ready = INA228_ReadDiagnostics(&diag);
+    if (ina_ready == OSBAMS_STATUS_OK && !(diag & INA228_DIAG_ALRT_CNVRF))
+        ina_ready = OSBAMS_STATUS_NOT_READY;
+    osbams_status_t math_ready = ina_ready;
+    if (math_ready == OSBAMS_STATUS_OK && (diag & INA228_DIAG_ALRT_MATHOF))
+        math_ready = OSBAMS_STATUS_SENSOR_FAILURE;
 
     /* ── Bus voltage ─────────────────────────────────────────────── */
     if (channel_fitted(mgr, SENSOR_CH_BUS_VOLTAGE)) {
-        st = INA228_ReadBus_mV(&raw32);
+        st = ina_ready == OSBAMS_STATUS_OK ? INA228_ReadBus_mV(&raw32) : ina_ready;
         record_result(&mgr->channels[SENSOR_CH_BUS_VOLTAGE], st);
         if (st == OSBAMS_STATUS_OK) {
             out->bus_voltage_mv =
                 apply_cal(raw32, &mgr->channels[SENSOR_CH_BUS_VOLTAGE].cal);
-        } else {
-            out->fault_mask |= (1U << SENSOR_CH_BUS_VOLTAGE);
+            out->fault_mask &= ~(1U << SENSOR_CH_BUS_VOLTAGE);
         }
     }
 
     /* ── Current ─────────────────────────────────────────────────── */
+    int64_t current_na = 0;
     if (channel_fitted(mgr, SENSOR_CH_CURRENT)) {
-        st = INA228_ReadCurrent_mA(&raw32, NULL);   /* freshness flag added; sensor_manager
-                                                       doesn't gate on it yet (see note below) */
-        record_result(&mgr->channels[SENSOR_CH_CURRENT], st);
+        st = math_ready == OSBAMS_STATUS_OK ? INA228_ReadCurrent_nA(&current_na) : math_ready;
         if (st == OSBAMS_STATUS_OK) {
-            out->current_ma =
-                apply_cal(raw32, &mgr->channels[SENSOR_CH_CURRENT].cal);
-        } else {
-            out->fault_mask |= (1U << SENSOR_CH_CURRENT);
+            current_na = calibrated_current_na(current_na, &mgr->channels[SENSOR_CH_CURRENT].cal);
+            int64_t ma = current_na / 1000000LL;
+            if (ma >= INT32_MIN && ma <= INT32_MAX) {
+                out->current_ma = (int32_t)ma;
+                out->fault_mask &= ~(1U << SENSOR_CH_CURRENT);
+            } else {
+                st = OSBAMS_STATUS_SENSOR_FAILURE;
+            }
         }
+        record_result(&mgr->channels[SENSOR_CH_CURRENT], st);
     }
 
     /* ── Power ───────────────────────────────────────────────────── */
     if (channel_fitted(mgr, SENSOR_CH_POWER)) {
-        st = INA228_ReadPower_mW(&raw32);
+        st = math_ready == OSBAMS_STATUS_OK ? INA228_ReadPower_mW(&raw32) : math_ready;
         record_result(&mgr->channels[SENSOR_CH_POWER], st);
-        if (st == OSBAMS_STATUS_OK) {
-            out->power_mw =
-                apply_cal(raw32, &mgr->channels[SENSOR_CH_POWER].cal);
-        } else {
-            out->fault_mask |= (1U << SENSOR_CH_POWER);
+        if (st == OSBAMS_STATUS_OK && !(out->fault_mask & (1U << SENSOR_CH_CURRENT))) {
+            /* INA228 POWER is a magnitude. Current supplies the direction. */
+            int32_t magnitude = apply_cal(raw32, &mgr->channels[SENSOR_CH_POWER].cal);
+            if (magnitude == 0 || (magnitude > 0 && current_na != 0)) {
+                out->power_mw = current_na < 0 ? -magnitude : magnitude;
+                out->fault_mask &= ~(1U << SENSOR_CH_POWER);
+            }
         }
     }
 
@@ -175,8 +198,7 @@ osbams_status_t SensorManager_ReadAll(sensor_manager_t *mgr,
         if (st == OSBAMS_STATUS_OK) {
             out->temp_pack_c10 = (int16_t)apply_cal(
                 (int32_t)raw16, &mgr->channels[SENSOR_CH_TEMP_PACK].cal);
-        } else {
-            out->fault_mask |= (1U << SENSOR_CH_TEMP_PACK);
+            out->fault_mask &= ~(1U << SENSOR_CH_TEMP_PACK);
         }
     }
 
@@ -189,7 +211,8 @@ osbams_status_t SensorManager_ReadAll(sensor_manager_t *mgr,
     int32_t adc_mv = 0;
     if (AdcSafety_ReadVoltage_mV(&adc_mv) == OSBAMS_STATUS_OK) {
         out->adc_voltage_mv = adc_mv;
-        if (AdcSafety_Disagrees(out->bus_voltage_mv, adc_mv)) {
+        if (!(out->fault_mask & (1U << SENSOR_CH_BUS_VOLTAGE))
+            && AdcSafety_Disagrees(out->bus_voltage_mv, adc_mv)) {
             out->fault_mask |= SENSOR_DISAGREE_BIT;
         }
     } else {
@@ -201,7 +224,7 @@ osbams_status_t SensorManager_ReadAll(sensor_manager_t *mgr,
     out->voltage_disagreement = (out->fault_mask & SENSOR_DISAGREE_BIT) != 0U;
     out->all_valid = (out->fault_mask == 0);
 
-    /* Return OK if the mandatory electrical channels read successfully.
+    /* Return OK if the mandatory channels read successfully.
      * Optional channel failures are reported in fault_mask but do not
      * fail the whole read — the test can continue without them. */
     uint32_t mandatory =
@@ -294,15 +317,13 @@ osbams_status_t SensorManager_AttemptRecovery(sensor_manager_t *mgr)
         (mgr->channels[SENSOR_CH_CURRENT].health     == SENSOR_HEALTH_OFFLINE) ||
         (mgr->channels[SENSOR_CH_POWER].health       == SENSOR_HEALTH_OFFLINE);
 
-    if (ina228_needs_recovery) {
-        if (INA228_Init(OSBAMS_SHUNT_MICRO_OHM,
-                        OSBAMS_INA228_IMAX_MA) == OSBAMS_STATUS_OK) {
-            mgr->channels[SENSOR_CH_BUS_VOLTAGE].health = SENSOR_HEALTH_ONLINE;
-            mgr->channels[SENSOR_CH_CURRENT].health     = SENSOR_HEALTH_ONLINE;
-            mgr->channels[SENSOR_CH_POWER].health       = SENSOR_HEALTH_ONLINE;
-            mgr->channels[SENSOR_CH_BUS_VOLTAGE].consecutive_failures = 0;
-            mgr->channels[SENSOR_CH_CURRENT].consecutive_failures     = 0;
-            mgr->channels[SENSOR_CH_POWER].consecutive_failures       = 0;
+    if (ina228_needs_recovery
+        && INA228_Init(OSBAMS_SHUNT_MICRO_OHM, OSBAMS_INA228_IMAX_MA) == OSBAMS_STATUS_OK) {
+        for (sensor_channel_t ch = SENSOR_CH_BUS_VOLTAGE; ch <= SENSOR_CH_POWER; ++ch) {
+            if (channel_fitted(mgr, ch)) {
+                mgr->channels[ch].health = SENSOR_HEALTH_ONLINE;
+                mgr->channels[ch].consecutive_failures = 0;
+            }
         }
     }
 

@@ -28,6 +28,8 @@ typedef enum {
     SENSOR_CH_COUNT
 } sensor_channel_t;
 
+#define SENSOR_CHANNEL_FAULT_MASK ((1U << SENSOR_CH_COUNT) - 1U)
+
 typedef enum {
     SENSOR_HEALTH_UNKNOWN = 0,
     SENSOR_HEALTH_ONLINE,

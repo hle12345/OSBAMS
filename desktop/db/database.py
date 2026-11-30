@@ -7,9 +7,15 @@ batteries table now includes all fields from the Excel intake spreadsheet:
   safety_status — so the DB is the full source of truth.
 """
 
+import json
 import sqlite3
 import os
+from contextlib import closing
 from datetime import datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from desktop.services.telemetry_service import TelemetryRecord
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "osbams.db")
 
@@ -22,6 +28,57 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def ensure_telemetry_table(conn: sqlite3.Connection) -> None:
+    """Add a raw stream log that can record evidence outside a battery test."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS telemetry (
+            telemetry_id INTEGER PRIMARY KEY,
+            schema_version INTEGER NOT NULL,
+            protocol_version INTEGER NOT NULL,
+            sequence INTEGER,
+            device_time_s REAL,
+            received_time_s REAL NOT NULL,
+            voltage_v REAL,
+            current_a REAL,
+            power_w REAL,
+            temperature_c REAL,
+            flags INTEGER NOT NULL,
+            hardware_state TEXT NOT NULL,
+            sensor_validity TEXT NOT NULL,
+            crc_valid INTEGER,
+            provenance TEXT NOT NULL,
+            quality TEXT NOT NULL,
+            battery_id TEXT,
+            mcu_charge_ah REAL,
+            mcu_energy_wh REAL,
+            raw_frame BLOB,
+            events_json TEXT NOT NULL,
+            detail TEXT
+        )
+    """)
+
+
+def insert_telemetry(record: "TelemetryRecord") -> None:
+    """Append the complete envelope and wire evidence in one transaction."""
+    values = record.envelope.to_mapping()
+    values.update(raw_frame=record.raw_frame, events_json=json.dumps(record.events),
+                  detail=record.detail)
+    with closing(get_connection()) as conn, conn:
+        conn.execute("""
+            INSERT INTO telemetry (
+                schema_version, protocol_version, sequence, device_time_s, received_time_s,
+                voltage_v, current_a, power_w, temperature_c, flags, hardware_state,
+                sensor_validity, crc_valid, provenance, quality, battery_id,
+                mcu_charge_ah, mcu_energy_wh, raw_frame, events_json, detail
+            ) VALUES (
+                :schema_version, :protocol_version, :sequence, :device_time_s, :received_time_s,
+                :voltage_v, :current_a, :power_w, :temperature_c, :flags, :hardware_state,
+                :sensor_validity, :crc_valid, :provenance, :quality, :battery_id,
+                :mcu_charge_ah, :mcu_energy_wh, :raw_frame, :events_json, :detail
+            )
+        """, values)
+
+
 def _next_osbams_id(conn) -> str:
     row = conn.execute("SELECT MAX(battery_id) FROM batteries").fetchone()
     return f"OSB-{(row[0] or 0) + 1:06d}"   # persistent passport id, e.g. OSB-000001
@@ -30,6 +87,7 @@ def _next_osbams_id(conn) -> str:
 def init_db():
     conn = get_connection()
     c = conn.cursor()
+    ensure_telemetry_table(conn)
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS batteries (
@@ -429,7 +487,7 @@ def get_all_features() -> list:
 
 # ── Schema versioning ─────────────────────────────────────────────────────────
 
-SCHEMA_VERSION = "1.2.0"   # increment when schema changes
+SCHEMA_VERSION = "1.3.0"   # increment when schema changes
 
 def get_schema_version() -> dict:
     """Return stored schema/db/migration versions, or defaults if not set."""

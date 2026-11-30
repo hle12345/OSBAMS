@@ -77,6 +77,7 @@ def test_nonfinite_values_and_unknown_enum_values_are_rejected():
             protocol_version=1,
             sequence=1,
             device_time_s=math.nan,
+            provenance=TelemetryProvenance.REAL,
             received_time_s=2.0,
             voltage_v=40.0,
             current_a=1.0,
@@ -98,8 +99,16 @@ def test_nonfinite_values_and_unknown_enum_values_are_rejected():
                 "temperature_c": 25.0,
                 "crc_valid": True,
                 "quality": "made-up",
+                "provenance": "real",
             }
         )
+
+
+def test_missing_envelope_provenance_cannot_become_real():
+    with pytest.raises(TypeError, match="provenance"):
+        TelemetryEnvelope()
+    with pytest.raises(ValueError, match="provenance"):
+        TelemetryEnvelope.from_mapping({})
 
 
 def test_invalid_envelope_remains_explicitly_unusable():

@@ -96,6 +96,18 @@ int main(void)
            ctx2.min_voltage_mv);
     assert(ctx2.min_voltage_mv == 39000);   /* NOT 0 from the failed read */
 
+    /* End of script simulates a whole sensor-manager read returning
+     * NOT_READY without populating the output. */
+    assert(Measurement_Acquire(&ctx2, 3000000ULL) == OSBAMS_STATUS_NOT_READY);
+    uint32_t all_channel_faults = (1U << SENSOR_CH_COUNT) - 1U;
+    assert((ctx2.latest.flags & all_channel_faults) == all_channel_faults);
+    assert(ctx2.latest.sensor_voltage_mv == 39000);
+    assert(ctx2.min_voltage_mv == 39000);
+
+    Measurement_Init(&ctx2, &sensors);
+    assert(Measurement_Acquire(&ctx2, 0) == OSBAMS_STATUS_NOT_READY);
+    assert(ctx2.min_voltage_mv == INT32_MAX);
+
     printf("All invalid-channel measurement tests passed.\n");
     return 0;
 }

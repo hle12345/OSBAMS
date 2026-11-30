@@ -19,7 +19,7 @@ New tables:
 
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from db.database import get_connection
+from db.database import ensure_telemetry_table, get_connection
 from datetime import datetime
 
 
@@ -36,6 +36,7 @@ def migrate():
     conn = get_connection()
     c    = conn.cursor()
     added = []
+    ensure_telemetry_table(conn)
 
     # ── Expand tests table ────────────────────────────────────────────
     test_additions = [

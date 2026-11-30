@@ -51,6 +51,8 @@ osbams_status_t Measurement_Acquire(measurement_context_t *ctx,
     memset(&reading, 0, sizeof(reading));
 
     osbams_status_t sensor_status = SensorManager_ReadAll(ctx->sensors, &reading);
+    if (sensor_status != OSBAMS_STATUS_OK && sensor_status != OSBAMS_STATUS_SENSOR_FAILURE)
+        reading.fault_mask |= SENSOR_CHANNEL_FAULT_MASK;
 
     /* ── Build the next sample from the validated reading ────────── *
      * FIX: a failed channel leaves its field at 0 in `reading` (it was
@@ -94,7 +96,7 @@ osbams_status_t Measurement_Acquire(measurement_context_t *ctx,
     }
 
     /* ── Running statistics ──────────────────────────────────────── */
-    if (next.sensor_voltage_mv < ctx->min_voltage_mv)
+    if (voltage_ok && next.sensor_voltage_mv < ctx->min_voltage_mv)
         ctx->min_voltage_mv = next.sensor_voltage_mv;
     if (next.current_ma > ctx->max_current_ma)
         ctx->max_current_ma = next.current_ma;

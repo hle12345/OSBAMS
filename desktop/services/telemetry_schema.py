@@ -7,7 +7,7 @@ must not be smuggled into this transport boundary.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Mapping, Optional
 
@@ -57,7 +57,7 @@ class TelemetryEnvelope:
     hardware_state: str = "UNKNOWN"
     sensor_validity: SensorValidity = SensorValidity.UNKNOWN
     crc_valid: Optional[bool] = None
-    provenance: TelemetryProvenance = TelemetryProvenance.REAL
+    provenance: TelemetryProvenance = field(kw_only=True)
     quality: TelemetryQuality = TelemetryQuality.UNAVAILABLE
     battery_id: Optional[str] = None
     mcu_charge_ah: Optional[float] = None
@@ -105,9 +105,14 @@ class TelemetryEnvelope:
     def from_mapping(cls, values: Mapping[str, Any]) -> "TelemetryEnvelope":
         """Restore an envelope and reject unknown enum values explicitly."""
         data = dict(values)
+        crc = data.get("crc_valid")
+        if crc is not None:
+            if not isinstance(crc, int) or crc not in (0, 1):
+                raise ValueError("crc_valid must be a boolean, 0, 1, or NULL")
+            data["crc_valid"] = bool(crc)
         try:
             data["sensor_validity"] = SensorValidity(data.get("sensor_validity", "unknown"))
-            data["provenance"] = TelemetryProvenance(data.get("provenance", "real"))
+            data["provenance"] = TelemetryProvenance(data.get("provenance"))
             data["quality"] = TelemetryQuality(data.get("quality", "unavailable"))
         except ValueError as exc:
             raise ValueError(f"invalid telemetry quality/provenance: {exc}") from exc

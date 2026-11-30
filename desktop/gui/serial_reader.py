@@ -1,127 +1,106 @@
-"""
-serial_reader.py — Background thread that reads OSBAMS Protocol v1 frames
-and emits parsed measurements as Qt signals.
+"""Qt adapter for the host-owned read-only telemetry service."""
 
-The frame format is defined authoritatively in services/protocol.py.
-This module does not redefine it — it imports the parser.
+from dataclasses import replace
+from sqlite3 import Error as SQLiteError
+from threading import Event
 
-Malformed frames are never silently discarded. Every parse failure is
-counted in StreamStats and surfaced through the frame_error signal so the
-operator can see link quality during a test.
-"""
-
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-import serial
-import serial.tools.list_ports
 from PySide6.QtCore import QThread, Signal
+from serial.tools.list_ports import comports
 
-from services.protocol import (
-    parse_frame, StreamStats, OsbamsSample,
-    PROTOCOL_VERSION, FRAME_PREFIX,
-)
-from config import SERIAL_BAUD, SERIAL_TIMEOUT_S
+if __package__ == "desktop.gui":
+    from ..config import SERIAL_BAUD, SERIAL_TIMEOUT_S
+    from ..db.database import insert_telemetry
+else:
+    from config import SERIAL_BAUD, SERIAL_TIMEOUT_S
+    from db.database import insert_telemetry
+
+try:
+    from desktop.services.protocol import OsbamsSample
+    from desktop.services.telemetry_schema import TelemetryProvenance, TelemetryQuality
+    from desktop.services.telemetry_service import TelemetryRecord, TelemetryService
+except ModuleNotFoundError as exc:
+    if exc.name != "desktop":
+        raise
+    from services.protocol import OsbamsSample
+    from services.telemetry_schema import TelemetryProvenance, TelemetryQuality
+    from services.telemetry_service import TelemetryRecord, TelemetryService
 
 
 def list_serial_ports() -> list[str]:
     """Return available serial port device names."""
-    return [p.device for p in serial.tools.list_ports.comports()]
+    return [port.device for port in comports()]
 
-def list_serial_ports() -> list[str]:
-    """Return available serial port device names."""
-    return [p.device for p in serial.tools.list_ports.comports()]
 
-# Alias for callers expecting this name (e.g. gui/tabs/dashboard_tab.py)
 list_ports = list_serial_ports
 
+
 class SerialReader(QThread):
-    """
-    Reads Protocol v1 frames from a serial port.
+    """Forward immutable envelopes and legacy valid samples to Qt consumers."""
 
-    Signals:
-        sample_received(OsbamsSample) — a valid, CRC-checked DATA frame
-        info_received(str, list)      — BOOT / SENSOR / STATE / FAULT frame
-        frame_error(str)              — a malformed frame, with reason
-        stats_updated(StreamStats)    — periodic link-quality report
-        connection_lost(str)          — port closed or read failure
-    """
-
+    envelope_received = Signal(object)
+    record_received = Signal(object)
     sample_received = Signal(object)
-    info_received   = Signal(str, list)
-    frame_error     = Signal(str)
-    stats_updated   = Signal(object)
+    info_received = Signal(str, list)
+    frame_error = Signal(str)
+    stats_updated = Signal(object)
     connection_lost = Signal(str)
 
     STATS_EVERY_N_FRAMES = 20
 
-    def __init__(self, port: str,
-                 baud: int = SERIAL_BAUD,
-                 strict_crc: bool = True,
-                 allow_legacy: bool = False):
+    def __init__(
+        self,
+        port: str,
+        baud: int = SERIAL_BAUD,
+        strict_crc: bool = True,
+        allow_legacy: bool = False,
+        *,
+        provenance: TelemetryProvenance,
+        persist=insert_telemetry,
+    ):
         super().__init__()
-        self._port         = port
-        self._baud         = baud
-        self._strict_crc   = strict_crc
-        self._allow_legacy = allow_legacy
-        self._running      = False
-        self.stats         = StreamStats()
+        if not strict_crc or allow_legacy:
+            raise ValueError("real telemetry requires a supported version and strict CRC validation")
+        self._port = port
+        self._baud = baud
+        self._stop = Event()
+        self._service = TelemetryService(provenance=provenance, persist=persist, on_record=self._on_record)
+        self.stats = self._service.stats
 
-    # ── Thread body ──────────────────────────────────────────────────
+    def start(self, priority=QThread.Priority.InheritPriority):
+        if not self.isRunning():
+            self._stop.clear()
+        super().start(priority)
 
     def run(self):
-        self._running = True
-        ser = None
         try:
-            ser = serial.Serial(self._port, self._baud,
-                                timeout=SERIAL_TIMEOUT_S)
-        except Exception as e:
-            self.connection_lost.emit(f"Could not open {self._port}: {e}")
-            return
-
-        frame_count = 0
-        try:
-            while self._running:
-                try:
-                    raw = ser.readline()
-                except Exception as e:
-                    self.connection_lost.emit(f"Read failed: {e}")
-                    break
-
-                if not raw:
-                    continue   # timeout, not an error
-
-                try:
-                    line = raw.decode("ascii", errors="replace").strip()
-                except Exception:
-                    self.stats.frames_malformed += 1
-                    self.frame_error.emit("undecodable bytes")
-                    continue
-
-                if not line:
-                    continue
-
-                result = parse_frame(line,
-                                     strict_crc=self._strict_crc,
-                                     allow_legacy=self._allow_legacy)
-                self.stats.record(result)
-
-                if result.error:
-                    self.frame_error.emit(result.error)
-                elif result.is_info:
-                    self.info_received.emit(result.info_type or "",
-                                            result.info_data or [])
-                elif result.sample:
-                    self.sample_received.emit(result.sample)
-
-                frame_count += 1
-                if frame_count % self.STATS_EVERY_N_FRAMES == 0:
-                    self.stats_updated.emit(self.stats)
+            self._service.run_serial(self._port, baud=self._baud, timeout=SERIAL_TIMEOUT_S,
+                                     stop=self._stop)
+        except (OSError, SQLiteError, ValueError) as exc:
+            self.connection_lost.emit(f"Telemetry service stopped: {exc}")
         finally:
-            if ser and ser.is_open:
-                ser.close()
-            self.stats_updated.emit(self.stats)
+            self.stats_updated.emit(replace(self.stats))
+
+    def _on_record(self, record: TelemetryRecord):
+        self.record_received.emit(record)
+        if record.info_type:
+            self.info_received.emit(record.info_type, list(record.info_data))
+        if not record.info_type or record.breaks_continuity:
+            self.envelope_received.emit(record.envelope)
+            if (record.envelope.is_usable and record.wire_sample is not None
+                    and record.envelope.provenance is TelemetryProvenance.REAL):
+                self.sample_received.emit(record.wire_sample)
+            elif record.envelope.quality in (TelemetryQuality.INVALID, TelemetryQuality.STALE):
+                message = record.detail or ", ".join(record.events).replace("_", " ")
+                if record.envelope.hardware_state != "UNKNOWN":
+                    message += f" [{record.envelope.hardware_state}]"
+                self.frame_error.emit(message)
+            elif record.events and record.events[0] in ("open_failed", "disconnected", "owner_busy"):
+                self.connection_lost.emit(record.detail or record.events[0])
+
+        if record.events or self.stats.total_frames % self.STATS_EVERY_N_FRAMES == 0:
+            self.stats_updated.emit(replace(self.stats))
 
     def stop(self):
-        self._running = False
-        self.wait(2000)
+        self._stop.set()
+        if QThread.currentThread() is not self:
+            self.wait(2000)

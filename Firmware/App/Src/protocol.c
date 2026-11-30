@@ -50,30 +50,63 @@ const char *Protocol_StateName(test_state_t s)
     }
 }
 
-size_t Protocol_EncodeData(char *out, size_t cap,
-                            const measurement_sample_t *s,
-                            test_state_t state)
+/* v1 flag assignments from desktop/services/protocol.py. Acquisition
+ * channel bits are a separate bitset and must stay off the wire. */
+enum {
+    FLAG_SENSOR_ERR   = 1U << 0,
+    FLAG_TEMP_ERR     = 1U << 1,
+    FLAG_OVERTEMP     = 1U << 2,
+    FLAG_UNDERVOLT    = 1U << 3,
+    FLAG_OVERCURRENT  = 1U << 4,
+    FLAG_REVERSE_CURR = 1U << 5,
+    FLAG_LOAD_FAULT   = 1U << 6
+};
+
+uint16_t Protocol_TelemetryFlags(const measurement_sample_t *s,
+                                fault_code_t fault, bool load_fault)
+{
+    const uint32_t electrical_channels =
+        (1U << SENSOR_CH_BUS_VOLTAGE) | (1U << SENSOR_CH_CURRENT) | (1U << SENSOR_CH_POWER);
+    uint16_t flags = load_fault ? FLAG_LOAD_FAULT : 0;
+
+    if ((s->flags & electrical_channels) || s->voltage_disagreement)
+        flags |= FLAG_SENSOR_ERR;
+    if (s->flags & (1U << SENSOR_CH_TEMP_PACK))
+        flags |= FLAG_TEMP_ERR;
+
+    switch (fault) {
+        case FAULT_OVERTEMP:       flags |= FLAG_OVERTEMP; break;
+        case FAULT_UNDERVOLTAGE:   flags |= FLAG_UNDERVOLT; break;
+        case FAULT_OVERCURRENT:    flags |= FLAG_OVERCURRENT; break;
+        case FAULT_REVERSE_CURRENT: flags |= FLAG_REVERSE_CURR; break;
+        default: break;
+    }
+    return flags;
+}
+
+size_t Protocol_EncodeData(char *out, size_t cap, const measurement_sample_t *s,
+                           test_state_t state, uint32_t frame_sequence, uint16_t wire_flags)
 {
     if (!out || !s || cap == 0) return 0;
 
     /* Body: everything except the CRC field */
     int n = snprintf(out, cap,
-        "OSBAMS,%u,%lu,%lu,%ld,%ld,%ld,%d,%lu,%s",
+        "OSBAMS,%u,%lu,%lu,%ld,%ld,%ld,%d,%u,%s",
         (unsigned)OSBAMS_PROTOCOL_VERSION,
-        (unsigned long)s->sequence,
-        (unsigned long)(s->timestamp_us / 1000ULL),   /* us -> ms */
+        (unsigned long)frame_sequence,
+        (unsigned long)(uint32_t)(s->timestamp_us / 1000ULL),
         (long)s->sensor_voltage_mv,
         (long)s->current_ma,
         (long)s->power_mw,
         (int)s->pack_temp_c10,
-        (unsigned long)s->flags,
+        (unsigned)wire_flags,
         Protocol_StateName(state));
 
     if (n <= 0 || (size_t)n >= cap) return 0;
 
     uint16_t crc = Protocol_Crc16((const uint8_t *)out, (size_t)n);
 
-    int m = snprintf(out + n, cap - (size_t)n, ",%04X\r\n", crc);
+    int m = snprintf(out + n, cap - (size_t)n, ",%04X\r\n", (unsigned)crc);
     if (m <= 0 || (size_t)(n + m) >= cap) return 0;
 
     return (size_t)(n + m);

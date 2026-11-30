@@ -241,10 +241,9 @@ void Load_EmergencyDisable(void)
 
 osbams_status_t Load_ConfirmOffByCurrent(int32_t measured_current_ma)
 {
-    int32_t mag = (measured_current_ma < 0) ? -measured_current_ma
-                                            :  measured_current_ma;
-    if (s_commanded_on)              return OSBAMS_STATUS_BUSY;
-    if (mag <= LOAD_OFF_CURRENT_MA)  return OSBAMS_STATUS_OK;
+    if (s_commanded_on) return OSBAMS_STATUS_BUSY;
+    if (measured_current_ma >= -LOAD_OFF_CURRENT_MA && measured_current_ma <= LOAD_OFF_CURRENT_MA)
+        return OSBAMS_STATUS_OK;
     return OSBAMS_STATUS_LOAD_STUCK;
 }
 
@@ -261,6 +260,19 @@ osbams_status_t Load_SetCurrent_mA(uint32_t current_ma)
 /* ── Queries ─────────────────────────────────────────────────────── */
 
 bool Load_IsEnabled(void)          { return s_commanded_on; }
+
+osbams_status_t Load_ReadSwitchedVoltagePresent(bool *present)
+{
+    if (!present) return OSBAMS_STATUS_INVALID_ARGUMENT;
+    if (!s_initialized) return OSBAMS_STATUS_NOT_READY;
+#if LOAD_FEEDBACK_PRESENT && defined(OSBAMS_TARGET_STM32)
+    *present = feedback_says_load_on();
+    return OSBAMS_STATUS_OK;
+#else
+    return OSBAMS_STATUS_NOT_SUPPORTED;
+#endif
+}
+
 bool Load_HasFeedback(void)        { return LOAD_FEEDBACK_PRESENT != 0; }
 uint32_t Load_DisableCount(void)   { return s_disable_count; }
 uint32_t Load_ConfirmFailCount(void) { return s_confirm_fails; }

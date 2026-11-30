@@ -44,6 +44,27 @@ excludes the comma before the CRC. Unknown protocol versions are rejected.
 Protocol v2 may append optional MCU counters only through an explicitly tested
 versioned adapter; it must not change the sign convention or reinterpret v1.
 
+Firmware identifying itself as `OSBAMS,BOOT,0.9.0-dev4,1` translates
+acquisition and safety results into the following decimal v1 DATA flags.
+Values combine by bitwise OR.
+
+| Value | Name | Source for this sample |
+|---:|---|---|
+| 1 | SENSOR_ERR | Invalid voltage, current, signed power, or independent voltage cross-check |
+| 2 | TEMP_ERR | Invalid pack temperature |
+| 4 | OVERTEMP | Safety evaluation returned overtemperature |
+| 8 | UNDERVOLT | Safety evaluation returned undervoltage |
+| 16 | OVERCURRENT | Safety evaluation returned overcurrent |
+| 32 | REVERSE_CURR | Safety evaluation returned reverse current |
+| 64 | LOAD_FAULT | Switched voltage present or valid current above the off-current threshold in magnitude while commanded off |
+
+The controller state carries latched FAULT and E_STOP. A flagged measurement
+field can contain a held integer. Older v1 emitters could copy internal
+channel bits directly (voltage 1, current 2, power 4, pack temperature 8).
+A v1 DATA frame alone cannot distinguish those encodings. Use the BOOT
+firmware identifier or recorded producer revision to interpret legacy data.
+For an unidentified producer, treat ambiguous flags as unknown quality.
+
 ## Quality rules
 
 * CRC failure, malformed frames, invalid sensor flags, stale samples, sequence

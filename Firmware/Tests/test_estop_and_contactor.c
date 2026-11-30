@@ -81,6 +81,7 @@ int main(void)
     assert(st == OSBAMS_STATUS_OK);
     st = Load_ConfirmOffByCurrent(5000);  /* 5 A still flowing after "off" */
     assert(st == OSBAMS_STATUS_LOAD_STUCK);
+    assert(Load_ConfirmOffByCurrent(INT32_MIN) == OSBAMS_STATUS_LOAD_STUCK);
     printf("Load_ConfirmOffByCurrent() inferential check still works: OK\n");
 
     printf("All estop/contactor host logic tests passed.\n");

@@ -33,6 +33,8 @@ osbams_status_t Load_SetCurrent_mA(uint32_t current_ma);
 bool Load_DecodeFeedbackActiveLow(bool raw_bit_is_set);
 
 bool     Load_IsEnabled(void);
+/** Read PC9 switched-voltage feedback. Available only on a configured target. */
+osbams_status_t Load_ReadSwitchedVoltagePresent(bool *present);
 bool     Load_HasFeedback(void);
 uint32_t Load_DisableCount(void);
 uint32_t Load_ConfirmFailCount(void);

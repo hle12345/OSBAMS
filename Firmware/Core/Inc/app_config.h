@@ -19,9 +19,8 @@
  * immediate-trip) with a "2 consecutive FRESH readings" debounce using
  * the freshness flag INA228_ReadCurrent_mA() now returns. The real
  * safety.c only implements a single `max_current_ma` threshold with no
- * debounce and doesn't consume the freshness flag at all (sensor_manager.c
- * passes NULL for it — see that file's comment). Implementing the
- * three-tier debounced logic is real work still open in safety.c, not
+ * debounce. Sensor Manager checks conversion readiness before acquisition.
+ * The three-tier debounced logic is still open in safety.c, not
  * something a header change can paper over. Flagging it here so it isn't
  * lost.
  */

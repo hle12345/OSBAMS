@@ -58,6 +58,8 @@
 /* DIAG_ALRT bit 1 = CNVRF (Conversion Ready Flag). Cleared on read of this
  * register or on a new read of a conversion result register per datasheet. */
 #define INA228_DIAG_ALRT_CNVRF (1U << 1)
+#define INA228_DIAG_ALRT_MEMSTAT (1U << 0) /* internal trim checksum passed */
+#define INA228_DIAG_ALRT_MATHOF  (1U << 9) /* calculated results overflowed */
 
 /**
  * @brief Compute the SHUNT_CAL register value for a given shunt and range.
@@ -93,6 +95,15 @@ osbams_status_t INA228_Probe(void);
 
 /** @brief Bus voltage in millivolts (0–85000). Output param, typed status. */
 osbams_status_t INA228_ReadBus_mV(int32_t *out_mv);
+
+/** @brief Check conversion readiness before reading any conversion registers. */
+osbams_status_t INA228_ReadConversionReady(uint8_t *out_is_fresh);
+
+/** Read the read-to-clear diagnostic register once. Invalid trim fails the read. */
+osbams_status_t INA228_ReadDiagnostics(uint16_t *diag);
+
+/** Signed current before mA quantization, from a single CURRENT register read. */
+osbams_status_t INA228_ReadCurrent_nA(int64_t *out_na);
 
 /**
  * @brief Current in milliamps; sign follows the shunt polarity.

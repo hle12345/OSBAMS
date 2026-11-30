@@ -16,6 +16,7 @@
  */
 
 #include <stdio.h>
+#include <assert.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,8 +24,29 @@
 #include "protocol.h"
 #include "protocol_version.h"
 
+static void check_v1_flag_translation(void)
+{
+    static const uint16_t channel_flags[SENSOR_CH_COUNT] = {
+        [SENSOR_CH_BUS_VOLTAGE] = 1, [SENSOR_CH_CURRENT] = 1,
+        [SENSOR_CH_POWER] = 1, [SENSOR_CH_TEMP_PACK] = 2,
+    };
+    measurement_sample_t sample = {0};
+    for (unsigned ch = 0; ch < SENSOR_CH_COUNT; ++ch) {
+        sample.flags = 1U << ch;
+        assert(Protocol_TelemetryFlags(&sample, FAULT_NONE, false) == channel_flags[ch]);
+    }
+    sample.flags = 0;
+    assert(Protocol_TelemetryFlags(&sample, FAULT_OVERTEMP, false) == 4);
+    assert(Protocol_TelemetryFlags(&sample, FAULT_UNDERVOLTAGE, false) == 8);
+    assert(Protocol_TelemetryFlags(&sample, FAULT_OVERCURRENT, false) == 16);
+    assert(Protocol_TelemetryFlags(&sample, FAULT_REVERSE_CURRENT, false) == 32);
+    sample.voltage_disagreement = true;
+    assert(Protocol_TelemetryFlags(&sample, FAULT_NONE, true) == (1 | 64));
+}
+
 int main(int argc, char **argv)
 {
+    check_v1_flag_translation();
     const char *mode = (argc > 1) ? argv[1] : "frames";
 
     /* ── version: prove what the compiled firmware actually uses ──── */
@@ -72,14 +94,12 @@ int main(int argc, char **argv)
     for (size_t k = 0; k < sizeof(cases)/sizeof(cases[0]); k++) {
         measurement_sample_t s;
         memset(&s, 0, sizeof(s));
-        s.sequence          = cases[k].seq;
         s.timestamp_us      = cases[k].us;
         s.sensor_voltage_mv = cases[k].v;
         s.current_ma        = cases[k].i;
         s.power_mw          = cases[k].p;
         s.pack_temp_c10     = cases[k].t;
-        s.flags             = cases[k].f;
-        if (Protocol_EncodeData(buf, sizeof(buf), &s, cases[k].st))
+        if (Protocol_EncodeData(buf, sizeof(buf), &s, cases[k].st, cases[k].seq, cases[k].f))
             fputs(buf, stdout);
         else
             fprintf(stderr, "encode failed for case %zu\n", k);

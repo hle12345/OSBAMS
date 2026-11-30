@@ -307,41 +307,46 @@ class TestDashboardWiring(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _sample(self, t, st, temp):
-        from services.protocol import OsbamsSample
-        return OsbamsSample(1, int(t), int(t * 1000), int(st.voltage_v * 1000),
-                            int(st.current_a * 1000), int(st.power_w * 1000),
-                            int(temp * 10) // 10 * 10, 0, "DISCHARGING", True)
+        from services.telemetry_schema import SensorValidity, TelemetryEnvelope, TelemetryQuality
+
+        # Exercise the real-source-only workflow with an injected test double.
+        return TelemetryEnvelope(
+            sequence=int(t / 10), device_time_s=t, voltage_v=st.voltage_v,
+            current_a=st.current_a, power_w=st.power_w, temperature_c=temp,
+            battery_id=self.dbm.get_battery(self.bid)["osbams_id"],
+            sensor_validity=SensorValidity.VALID, quality=TelemetryQuality.VALID,
+            crc_valid=True,
+        )
 
     def test_panel_shows_live_limit_and_full_run_persists(self):
         import gui.tabs.dashboard_tab as dt
 
-        class FakeSig:
-            def connect(self, f): pass
-        class FakeReader:
-            sample_received = error_occurred = FakeSig()
-            def __init__(self, port): pass
-            def start(self): pass
-            def stop(self): pass
-            def wait(self): pass
-        dt.SerialReader = FakeReader
         # coarse 10 s simulated sampling for test speed (real stream is 0.5 s)
-        dt.RunConfig = lambda **kw: RunConfig(sample_gap_s=60, ocv_min_samples=2,
-                                              recovery_s=60, recovery_marks_s=(30.0,), **kw)
-        tab = dt.DashboardTab()
-        tab.set_battery(self.bid, "OSB test")
-        rows = dict(tab.limit_panel._labels)
-        self.assertEqual(rows["Pack voltage (conservative)"].text(), "42.0 V")            # worst case before OCV
-        self.assertEqual(rows["6060B power-derived limit"].text(), "7.14 A")
-        tab.port_combo.clear(); tab.port_combo.addItem("FAKE")
-        tab._start_test()
+        from unittest.mock import patch
+        from PySide6.QtCore import QObject, Signal
+
+        class Source(QObject):
+            envelope_received = Signal(object)
+
+        source = Source()
+        sim = Simulator6060B("36v_5p2ah_healthy"); sim.connect(); sim.set_pack_voltage(42.0)
+        with patch.object(dt, "RunConfig", side_effect=lambda **kw: RunConfig(
+            sample_gap_s=60, ocv_min_samples=2, recovery_s=60, recovery_marks_s=(30.0,), **kw,
+        )):
+            tab = dt.DashboardTab(telemetry_signal=source.envelope_received)
+            tab.set_battery(self.bid, "OSB test")
+            rows = dict(tab.limit_panel._labels)
+            self.assertEqual(rows["Pack voltage (conservative)"].text(), "42.0 V")
+            self.assertEqual(rows["6060B power-derived limit"].text(), "7.14 A")
+            source.envelope_received.emit(self._sample(0.0, sim.read_status(), sim.temperature_c()))
+            tab._start_test()
         self.assertIs(tab._orch.phase, Phase.OCV)
 
-        sim = Simulator6060B("36v_5p2ah_healthy"); sim.connect(); sim.set_pack_voltage(42.0)
         t, enabled = 0.0, False
         for _ in range(20000):
             t += 10.0
             st = sim.step(10.0)
-            tab._on_sample(self._sample(t, st, sim.temperature_c()))
+            source.envelope_received.emit(self._sample(t, st, sim.temperature_c()))
             _app.processEvents()
             if tab._orch is None:
                 break

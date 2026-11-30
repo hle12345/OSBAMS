@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "desktop"))
 
 from services.protocol import (
     parse_frame, encode_data_frame, crc16, StreamStats,
-    PROTOCOL_VERSION, DATA_FIELD_COUNT, FLAG_OVERTEMP, FLAG_UNDERVOLT,
+    PROTOCOL_VERSION, DATA_FIELD_COUNT,
 )
 
 
@@ -136,11 +136,23 @@ class TestFlags(unittest.TestCase):
     def test_flags_decoded(self):
         r = parse_frame(encode_data_frame(
             1, 0, 27000, 3000, 81000, 550,
-            flags=FLAG_OVERTEMP | FLAG_UNDERVOLT, state="FAULT"))
+            flags=0x0C, state="FAULT"))
         s = r.sample
-        self.assertIn("OVERTEMP",  s.active_flags)
-        self.assertIn("UNDERVOLT", s.active_flags)
+        self.assertEqual(s.active_flags, ["POWER_ERR", "TEMP_ERR"])
         self.assertTrue(s.has_fault)
+
+    def test_current_failure_bit_is_not_temperature_failure(self):
+        sample = parse_frame(encode_data_frame(1, 500, 40000, -900, -36000, 250,
+                                              flags=0x02)).sample
+        self.assertEqual(sample.active_flags, ["CURRENT_ERR"])
+        self.assertTrue(sample.has_fault)
+
+    def test_estop_is_a_known_fault_state(self):
+        result = parse_frame(encode_data_frame(1, 500, 40000, 0, 0, 250,
+                                              state="E_STOP"))
+        self.assertIsNone(result.error)
+        self.assertEqual(result.sample.state, "E_STOP")
+        self.assertTrue(result.sample.has_fault)
 
     def test_no_flags_no_fault(self):
         r = parse_frame(encode_data_frame(1, 0, 40000, 3000, 120000, 250))
