@@ -443,6 +443,7 @@ def test_health_grade_requires_verified_finite_evidence():
     engine = BatteryHealthEngine()
     evidence = HealthEvidence(
         measured_capacity_ah=8, reference_capacity_ah=10,
+        measured_discharge_energy_wh=160, reference_energy_wh=200,
         qualified_cycle=True, measurement_quality=MeasurementQuality.VERIFIED,
         temperature_c=25, c_rate=0.2, history_cycles=1,
     )

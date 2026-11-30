@@ -562,6 +562,8 @@ class HealthEvidence:
 
 @dataclass(frozen=True)
 class HealthResult:
+    # This is retained as a capacity-retention diagnostic for compatibility;
+    # callers must use soh_pct for the qualified overall-health value.
     capacity_soh_pct: Optional[float]
     energy_soh_pct: Optional[float]
     health_grade: str
@@ -600,11 +602,14 @@ class BatteryHealthEngine:
                 and _finite(evidence.measured_discharge_energy_wh) and evidence.measured_discharge_energy_wh > 0
                 and _finite(evidence.reference_energy_wh) and evidence.reference_energy_wh > 0):
             energy_soh = evidence.measured_discharge_energy_wh / evidence.reference_energy_wh * 100.0
+        else:
+            reasons.append("qualified measured and reference energy are required")
         if evidence.dcir_mohm is not None:
             reasons.append("DCIR is supporting evidence, not a complete health diagnosis")
 
         grade_available = bool(
             capacity_soh is not None
+            and energy_soh is not None
             and evidence.qualified_cycle
             and evidence.measurement_quality is MeasurementQuality.VERIFIED
             and evidence.temperature_c is not None

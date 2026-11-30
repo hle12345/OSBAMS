@@ -8,6 +8,7 @@ batteries table now includes all fields from the Excel intake spreadsheet:
 """
 
 import json
+import math
 import sqlite3
 import os
 from contextlib import closing
@@ -333,9 +334,12 @@ def start_test(battery_id: int, test_type: str = "discharge") -> int:
 
 
 def end_test(test_id, capacity_ah, energy_wh, discharge_time_s,
-             max_temp_c, soh_percent, reliability_score,
+             max_temp_c, soh_percent: float | None, reliability_score,
              grade, recommendation, notes=None, min_voltage_mv=None):
     conn = get_connection()
+    soh_percent = _validated_soh_percent(
+        conn, test_id, capacity_ah, energy_wh, discharge_time_s, soh_percent,
+    )
     conn.execute("""
         UPDATE tests SET
             ended_at=?, capacity_ah=?, energy_wh=?,
@@ -349,6 +353,39 @@ def end_test(test_id, capacity_ah, energy_wh, discharge_time_s,
           grade, recommendation, notes, test_id))
     conn.commit()
     conn.close()
+
+
+def _validated_soh_percent(conn, test_id, capacity_ah, energy_wh,
+                           discharge_time_s, soh_percent):
+    """Fail closed when persistence is asked to store an unqualified SOH."""
+    if soh_percent is None:
+        return None
+    try:
+        value = float(soh_percent)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or not 0.0 <= value <= 100.0:
+        return None
+    measured = (capacity_ah, energy_wh, discharge_time_s)
+    if any(value is None or not math.isfinite(float(value)) or float(value) <= 0
+           for value in measured):
+        return None
+    row = conn.execute("""
+        SELECT b.capacity_reference_ah, b.energy_reference_wh,
+               b.capacity_reference_source, b.safety_status
+          FROM tests AS t
+          JOIN batteries AS b ON b.battery_id = t.battery_id
+         WHERE t.test_id=?
+    """, (test_id,)).fetchone()
+    if not row:
+        return None
+    capacity_ref, energy_ref, source, safety = row
+    if (capacity_ref is None or energy_ref is None
+            or not math.isfinite(float(capacity_ref)) or float(capacity_ref) <= 0
+            or not math.isfinite(float(energy_ref)) or float(energy_ref) <= 0
+            or not source or safety != "OK"):
+        return None
+    return value
 
 
 def get_tests_for_battery(battery_id: int) -> list:

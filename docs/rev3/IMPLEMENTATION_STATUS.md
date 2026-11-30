@@ -33,7 +33,7 @@ qualified.
 
 ## Verification run
 
-- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 402 passed.
+- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 404 passed.
 - The two published SOH regressions pass unchanged in the integration suite:
   missing energy reference leaves persisted/displayed SOH null, and selecting
   a new battery clears the prior SOH card.

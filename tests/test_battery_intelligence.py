@@ -157,6 +157,8 @@ class TestHealthAndEfficiency(unittest.TestCase):
         qualified = engine.evaluate(HealthEvidence(
             measured_capacity_ah=8.0,
             reference_capacity_ah=10.0,
+            measured_discharge_energy_wh=160.0,
+            reference_energy_wh=200.0,
             qualified_cycle=True,
             measurement_quality=MeasurementQuality.VERIFIED,
             temperature_c=25.0,
@@ -188,6 +190,42 @@ class TestHealthAndEfficiency(unittest.TestCase):
 
 
 class TestTelemetryPersistence(unittest.TestCase):
+    def test_storage_withholds_unqualified_soh(self):
+        import db.database as dbm
+        from db.migrations import migrate
+
+        tmp = tempfile.mkdtemp()
+        old_path = dbm.DB_PATH
+        dbm.DB_PATH = os.path.join(tmp, "soh.db")
+        try:
+            dbm.init_db()
+            migrate()
+            battery_id, _ = dbm.create_battery(
+                source_type="fleet", model="soh-test", chemistry="NMC",
+                nominal_voltage=36.0, max_charge_voltage=42.0,
+                cutoff_voltage=30.0, capacity_rated_ah=10.0,
+                energy_rated_wh=None, safety_status="OK")
+            test_id = dbm.start_test(battery_id)
+            dbm.end_test(test_id, 8.0, 160.0, 3600.0, 25.0, 100.0,
+                         80, "B", "unqualified")
+            self.assertIsNone(dbm.get_tests_for_battery(battery_id)[0]["soh_percent"])
+
+            dbm.update_battery(
+                battery_id,
+                capacity_reference_ah=10.0,
+                energy_reference_wh=200.0,
+                capacity_reference_source="qualified discharge",
+            )
+            qualified_id = dbm.start_test(battery_id)
+            dbm.end_test(qualified_id, 8.0, 160.0, 3600.0, 25.0, 80.0,
+                         80, "B", "qualified")
+            self.assertEqual(
+                dbm.get_tests_for_battery(battery_id)[0]["soh_percent"], 80.0,
+            )
+        finally:
+            dbm.DB_PATH = old_path
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_raw_and_derived_provenance_are_nullable_and_persisted(self):
         import db.database as dbm
         from db.migrations import migrate
