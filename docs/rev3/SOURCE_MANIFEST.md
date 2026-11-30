@@ -8,7 +8,7 @@ Generated for the local integration branch on 2026-11-29.
 | Baseline branch | `main` |
 | Baseline commit | `ad32a708d03b0f4f4768f638f0927112d7143d9a` |
 | Working branch | `codex/rev3-parallel-integration` |
-| Final local integration commit | `TBD until metadata commit` |
+| Final local integration commit | `61d2dca` |
 | Requested restart commit | NOT FOUND: `f0c2bbbd374e235a9e170ff5851bfe568c9c006a` |
 | Requested dashboard commit | NOT FOUND: `00372a88c87246da5dc0159624266c171c25e455` |
 
