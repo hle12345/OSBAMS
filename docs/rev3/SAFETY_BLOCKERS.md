@@ -14,6 +14,17 @@ This increment is software-only and does not clear any physical release gate.
   qualified cell-monitor interface exists. Balance taps must not be connected
   directly to STM32 inputs.
 - A PySide6 offscreen test is not touchscreen or hardware validation.
+- Independent audit found the host v1 state table rejects firmware `E_STOP`,
+  while the firmware can report a failed current channel using a bit the host
+  interprets as `TEMP_ERR`; this can conceal a protection event until the
+  versioned telemetry contract and tests are reconciled.
+- The firmware `Load_Enable()` path can drive the contactor before feedback is
+  confirmed, and the host/orchestrator still has controllable-driver call
+  paths. These paths remain outside the authorized safe operating envelope and
+  must stay disabled until independent review adds a qualified interlock.
+- Existing acceptance evidence does not establish contact separation at zero
+  current and lacks independent fuse/relay ratings plus E-stop, ARM, sensor
+  loss, host loss, and brownout/restart results.
 
 Before any physical power-control work, complete the existing Rev.2 safety
 acceptance plan, verify installed part numbers and measurement locations, and
