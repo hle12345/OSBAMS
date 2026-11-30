@@ -20,6 +20,7 @@ Common base: `29acef7c8a7b167ebea4925dcf9f459e2f99ea16`
 | [Verification and acceptance](07_VERIFICATION_ACCEPTANCE.md) | Independent verification | all |
 | [BOM and component ownership](08_BOM_COMPONENT_OWNERSHIP.md) | Electrical + KiCad | 2, 3, 6 |
 | [Fault coverage and release gates](09_FAULT_COVERAGE_RELEASE_GATES.md) | Independent verification | all |
+| [Initial interface handoffs](10_INTERFACE_HANDOFFS.md) | Main integration | all |
 
 ## Change control
 
