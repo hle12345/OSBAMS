@@ -72,6 +72,8 @@ class TelemetryEnvelope:
             raise ValueError("received_time_s must be finite")
         if self.device_time_s is not None and not _finite(self.device_time_s):
             raise ValueError("device_time_s must be finite")
+        if self.device_time_s is not None and self.device_time_s < 0:
+            raise ValueError("device_time_s must be non-negative")
         for name in (
             "voltage_v", "current_a", "power_w", "temperature_c",
             "mcu_charge_ah", "mcu_energy_wh",

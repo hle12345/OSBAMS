@@ -13,6 +13,17 @@ Window title and status bar now reflect the lifecycle platform framing.
 
 import os
 
+# The supported desktop launcher is ``python desktop/main.py`` and imports
+# ``gui``/``services`` as the standalone application tree.  Also make the
+# package-qualified inspection/import path work without creating a second
+# telemetry namespace or requiring callers to edit PYTHONPATH.
+if __package__ == "desktop.gui":
+    import sys
+
+    _desktop_root = os.path.dirname(os.path.dirname(__file__))
+    if _desktop_root not in sys.path:
+        sys.path.insert(0, _desktop_root)
+
 from PySide6.QtWidgets import QMainWindow, QTabWidget, QStatusBar, QLabel
 from PySide6.QtCore import Slot
 

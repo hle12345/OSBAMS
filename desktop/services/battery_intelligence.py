@@ -394,7 +394,8 @@ class FuelGaugeEngine:
         elif (not sample.source_valid or sample.telemetry_quality not in (None, TelemetryQuality.VALID)
               or sample.source_quality in (MeasurementQuality.STALE, MeasurementQuality.UNAVAILABLE)):
             reason = "INVALID_OR_STALE_TELEMETRY"
-        elif not all(_finite(v) for v in (sample.timestamp_s, sample.voltage_v, sample.current_a)):
+        elif (not all(_finite(v) for v in (sample.timestamp_s, sample.voltage_v, sample.current_a))
+              or sample.timestamp_s < 0):
             reason = "NONFINITE_TELEMETRY"
         else:
             provenance = sample.provenance

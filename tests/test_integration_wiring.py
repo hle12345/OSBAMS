@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -78,6 +79,16 @@ def test_production_dashboard_accepts_crc_valid_real_frame(qapp):
 
     assert tab._last_gauge_snapshot.telemetry_quality is TelemetryQuality.VALID
     assert tab._last_gauge_snapshot.telemetry_provenance is TelemetryProvenance.REAL
+
+
+def test_package_gui_import_path_is_supported():
+    repo_root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", "import desktop.gui.main_window"],
+        cwd=repo_root, capture_output=True, text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_main_window_owns_one_explicit_real_reader(monkeypatch, qapp):

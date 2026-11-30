@@ -10,6 +10,11 @@ from desktop.services.telemetry_schema import (
 )
 
 
+def test_negative_device_time_is_rejected():
+    with pytest.raises(ValueError, match="device_time_s"):
+        TelemetryEnvelope(device_time_s=-0.001, provenance=TelemetryProvenance.REPLAY)
+
+
 def test_real_valid_envelope_preserves_signed_current_and_serializes():
     envelope = TelemetryEnvelope(
         protocol_version=2,
