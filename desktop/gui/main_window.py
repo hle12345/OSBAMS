@@ -13,31 +13,48 @@ Window title and status bar now reflect the lifecycle platform framing.
 
 import os
 
-# The supported desktop launcher is ``python desktop/main.py`` and imports
-# ``gui``/``services`` as the standalone application tree.  Also make the
-# package-qualified inspection/import path work without creating a second
-# telemetry namespace or requiring callers to edit PYTHONPATH.
 if __package__ == "desktop.gui":
+    import importlib
     import sys
 
-    _desktop_root = os.path.dirname(os.path.dirname(__file__))
-    if _desktop_root not in sys.path:
-        sys.path.insert(0, _desktop_root)
+    # Only package-qualified MainWindow imports need the historical aliases.
+    # Keep this boundary local to that import so normal test/application
+    # imports of desktop.services and desktop.db are never globally replaced.
+    sys.modules["gui"] = sys.modules[__package__]
+    for _name in ("config", "equipment", "services", "db"):
+        sys.modules[_name] = importlib.import_module(f"desktop.{_name}")
 
 from PySide6.QtWidgets import QMainWindow, QTabWidget, QStatusBar, QLabel
 from PySide6.QtCore import Slot
 
-from gui.tabs.intake_tab    import IntakeTab
-from gui.tabs.dashboard_tab import DashboardTab
-from gui.tabs.ai_tab        import AITab
-from gui.tabs.registry_tab  import RegistryTab
-from gui.tabs.analytics_tab import AnalyticsTab
-from gui.tabs.settings_tab  import SettingsTab
-from db.database import init_db
-from db.migrations import migrate
-from config import APP_NAME, APP_FULL, VISION, APP_VERSION
-from gui.serial_reader import SerialReader
-from services.telemetry_schema import TelemetryProvenance
+if __package__ == "desktop.gui":
+    from .tabs.intake_tab    import IntakeTab
+    from .tabs.dashboard_tab import DashboardTab
+    from .tabs.ai_tab        import AITab
+    from .tabs.registry_tab  import RegistryTab
+    from .tabs.analytics_tab import AnalyticsTab
+    from .tabs.settings_tab  import SettingsTab
+else:
+    from gui.tabs.intake_tab    import IntakeTab
+    from gui.tabs.dashboard_tab import DashboardTab
+    from gui.tabs.ai_tab        import AITab
+    from gui.tabs.registry_tab  import RegistryTab
+    from gui.tabs.analytics_tab import AnalyticsTab
+    from gui.tabs.settings_tab  import SettingsTab
+if __package__ == "desktop.gui":
+    from ..db.database import init_db
+    from ..db.migrations import migrate
+    from ..config import APP_NAME, APP_FULL, VISION, APP_VERSION
+else:
+    from db.database import init_db
+    from db.migrations import migrate
+    from config import APP_NAME, APP_FULL, VISION, APP_VERSION
+if __package__ == "desktop.gui":
+    from .serial_reader import SerialReader
+    from ..services.telemetry_schema import TelemetryProvenance
+else:
+    from gui.serial_reader import SerialReader
+    from services.telemetry_schema import TelemetryProvenance
 
 
 class MainWindow(QMainWindow):

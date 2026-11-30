@@ -11,7 +11,9 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from gui.serial_reader import SerialReader
-from services.battery_intelligence import EstimatorConfig, FuelGaugeEngine, OperatingMode
+from services.battery_intelligence import (
+    EstimatorConfig, FuelGaugeEngine, OperatingMode, TelemetrySample,
+)
 from services.telemetry_schema import (
     SensorValidity,
     TelemetryEnvelope,
@@ -84,11 +86,30 @@ def test_production_dashboard_accepts_crc_valid_real_frame(qapp):
 def test_package_gui_import_path_is_supported():
     repo_root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
-        [sys.executable, "-c", "import desktop.gui.main_window"],
+        [sys.executable, "-c", (
+            "import desktop.gui.main_window; "
+            "from desktop.gui.serial_reader import TelemetryQuality as a; "
+            "from desktop.gui.tabs.dashboard_tab import TelemetryQuality as b; "
+            "assert a is b"
+        )],
         cwd=repo_root, capture_output=True, text=True,
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_legacy_gauge_rejects_negative_device_time():
+    gauge = FuelGaugeEngine(
+        "BAT-1", 1.0, initial_soc_pct=50.0,
+        initial_soc_source="KNOWN_ENDPOINT",
+    )
+    snapshot = gauge.ingest(TelemetrySample(
+        timestamp_s=-1.0, voltage_v=40.0, current_a=0.0,
+        power_w=0.0, temperature_c=25.0, sequence=1,
+        battery_id="BAT-1", provenance=TelemetryProvenance.REPLAY,
+    ))
+
+    assert snapshot.telemetry_issue == "NEGATIVE_DEVICE_TIME"
 
 
 def test_main_window_owns_one_explicit_real_reader(monkeypatch, qapp):

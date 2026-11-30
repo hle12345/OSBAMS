@@ -394,8 +394,9 @@ class FuelGaugeEngine:
         elif (not sample.source_valid or sample.telemetry_quality not in (None, TelemetryQuality.VALID)
               or sample.source_quality in (MeasurementQuality.STALE, MeasurementQuality.UNAVAILABLE)):
             reason = "INVALID_OR_STALE_TELEMETRY"
-        elif (not all(_finite(v) for v in (sample.timestamp_s, sample.voltage_v, sample.current_a))
-              or sample.timestamp_s < 0):
+        elif sample.timestamp_s is not None and _finite(sample.timestamp_s) and sample.timestamp_s < 0:
+            reason = "NEGATIVE_DEVICE_TIME"
+        elif not all(_finite(v) for v in (sample.timestamp_s, sample.voltage_v, sample.current_a)):
             reason = "NONFINITE_TELEMETRY"
         else:
             provenance = sample.provenance
@@ -410,6 +411,8 @@ class FuelGaugeEngine:
         if reason:
             self._interrupt(reason)
             self._battery_matched = False
+            self._telemetry_quality = TelemetryQuality.INVALID
+            self._telemetry_issue = reason
             # A finite forward sample after a long pause can start a new rest window.
             if reason != "SAMPLE_GAP_NOT_INTEGRATED":
                 return self.snapshot(stale=True)

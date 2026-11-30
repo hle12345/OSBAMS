@@ -29,24 +29,34 @@ from PySide6.QtCore import Qt, Slot, QRectF, QTimer
 from PySide6.QtGui import QPainter, QColor, QPen, QFont
 import pyqtgraph as pg
 
-from db.database import start_test, end_test, insert_reading, get_battery
-from equipment import capability as cap
-from equipment.drivers import Manual6060B
-from gui.limit_panel import LimitPanel
-from services.battery_profiles import profile_from_battery
-from services.run_persistence import save_run_results
-from services.battery_intelligence import (
-    BatteryHealthEngine,
-    CycleAccounting,
-    FuelGaugeEngine,
-    FuelGaugeSnapshot,
-    HealthEvidence,
-    MeasurementQuality,
-    OperatingMode,
-)
-from services.telemetry_schema import TelemetryEnvelope, TelemetryProvenance, TelemetryQuality
-from services.test_orchestrator import (CapacityTest, DcirTest, Phase, Sample,
-                                        RunConfig)
+if __package__ == "desktop.gui.tabs":
+    from ...db.database import start_test, end_test, insert_reading, get_battery
+    from ...equipment import capability as cap
+    from ...equipment.drivers import Manual6060B
+    from ..limit_panel import LimitPanel
+    from ...services.battery_profiles import profile_from_battery
+    from ...services.run_persistence import save_run_results
+    from ...services.battery_intelligence import (
+        BatteryHealthEngine, CycleAccounting, FuelGaugeEngine, FuelGaugeSnapshot,
+        HealthEvidence, MeasurementQuality, OperatingMode,
+    )
+    from ...services.telemetry_schema import TelemetryEnvelope, TelemetryProvenance, TelemetryQuality
+    from ...services.test_orchestrator import (CapacityTest, DcirTest, Phase, Sample,
+                                                RunConfig)
+else:
+    from db.database import start_test, end_test, insert_reading, get_battery
+    from equipment import capability as cap
+    from equipment.drivers import Manual6060B
+    from gui.limit_panel import LimitPanel
+    from services.battery_profiles import profile_from_battery
+    from services.run_persistence import save_run_results
+    from services.battery_intelligence import (
+        BatteryHealthEngine, CycleAccounting, FuelGaugeEngine, FuelGaugeSnapshot,
+        HealthEvidence, MeasurementQuality, OperatingMode,
+    )
+    from services.telemetry_schema import TelemetryEnvelope, TelemetryProvenance, TelemetryQuality
+    from services.test_orchestrator import (CapacityTest, DcirTest, Phase, Sample,
+                                            RunConfig)
 
 MAX_POINTS = 600
 GRADE_COLORS = {"A": "#16a34a", "B": "#2563eb", "C": "#d97706", "F": "#dc2626"}

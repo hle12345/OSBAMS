@@ -32,7 +32,7 @@ qualified.
 
 ## Verification run
 
-- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 399 passed.
+- `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider tests` — 400 passed.
 - `make -C Firmware/Tests run` — all 13 host firmware test binaries passed.
 - Offscreen `MainWindow` boot smoke — passed with no serial port configured;
   telemetry remains unavailable and actuation controls remain disabled.

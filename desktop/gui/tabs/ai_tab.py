@@ -22,7 +22,10 @@ from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QFont, QColor
 import pyqtgraph as pg
 
-from gui.ai_model import OSBAMSModel, FEATURE_NAMES
+if __package__ == "desktop.gui.tabs":
+    from ..ai_model import OSBAMSModel, FEATURE_NAMES
+else:
+    from gui.ai_model import OSBAMSModel, FEATURE_NAMES
 from db.database  import get_all_batteries, get_battery, get_tests_for_battery
 
 LABEL_COLORS = {
