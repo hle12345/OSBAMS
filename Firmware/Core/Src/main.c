@@ -194,21 +194,21 @@ static sample_evaluation_t AcquireAndEvaluate(void)
  * Fixed order: keep the OLD fault latched through SELF_TEST, acquire a
  * FRESH sample, run Safety_Evaluate() against it, and only clear the old
  * latch + proceed to IDLE if that fresh evaluation itself reports
- * FAULT_NONE. If it doesn't, Safety_Evaluate() has already re-latched
- * the (possibly new) fault, and Fault() is called again — the state
- * never leaves FAULT/E_STOP on a still-bad reading.
+ * FAULT_NONE and a final E-stop poll is healthy.
  */
 static void PollOperatorCommand(bool *ack_pending)
 {
     static char    cmd[16];
     static uint8_t cmd_len = 0;
+    static bool    discard_line = false;
 
     uint8_t b;
     while (UART2_TryReadByte(&b)) {
         if (b == '\n' || b == '\r') {
             cmd[cmd_len] = '\0';
-            uint8_t had = cmd_len;
+            uint8_t had = discard_line ? 0 : cmd_len;
             cmd_len = 0;
+            discard_line = false;
             if (had == 0) continue;
 
             if (strcmp(cmd, "ACK") == 0) {
@@ -226,10 +226,11 @@ static void PollOperatorCommand(bool *ack_pending)
             }
             /* Unknown commands ignored in v1; command set grows via
              * protocol.c, not ad-hoc strings here. */
-        } else if (cmd_len < sizeof(cmd) - 1) {
-            cmd[cmd_len++] = (char)b;
-        } else {
-            cmd_len = 0;   /* overlong line: discard */
+        } else if (!discard_line) {
+            if (cmd_len < sizeof(cmd) - 1)
+                cmd[cmd_len++] = (char)b;
+            else
+                discard_line = true; /* Ignore the remainder through CR or LF. */
         }
     }
 }
@@ -250,13 +251,16 @@ static bool ProcessPendingAck(bool *pending, bool sample_due, sample_evaluation_
 
     *pending = false;
     TestController_ProcessEvent(TEST_EVT_ACK_FAULT);
-    if (!checks_ok) {
-        Fault("SELFTEST_RECHECK");
-        return false;
-    }
+    if (checks_ok)
+        *result = AcquireAndEvaluate();
 
-    *result = AcquireAndEvaluate();
-    if (result->load_fault || result->safety_fault != FAULT_NONE) {
+    /* A trip during recovery takes priority over the fresh evaluation. */
+    Estop_Poll();
+    if (Estop_IsTripped()) {
+        EnterEstop();
+    } else if (!checks_ok) {
+        Fault("SELFTEST_RECHECK");
+    } else if (result->load_fault || result->safety_fault != FAULT_NONE) {
         Fault(result->load_fault ? result->load_fault : "SELFTEST_RECHECK");
     } else {
         Safety_Acknowledge(&g_safety);
@@ -265,7 +269,7 @@ static bool ProcessPendingAck(bool *pending, bool sample_due, sample_evaluation_
         size_t n = Protocol_EncodeState(sb, sizeof(sb), TEST_IDLE);
         if (n) UART2_SendBytes((const uint8_t *)sb, (uint16_t)n);
     }
-    return true;
+    return checks_ok;
 }
 
 /* ── Report sensor health at boot ────────────────────────────────── */

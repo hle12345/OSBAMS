@@ -28,6 +28,8 @@ static bool ack_rejected, ack_conversion_read;
 static bool identified_flag_map, idle_on_bad_ack, off_current_fault_at_tick;
 static bool near_deadline, healthy_tick, conversion_ready;
 static unsigned near_tick_reads;
+static enum { NORMAL, RETRIP_HEALTHY, RETRIP_FAULT, OVERLONG_ACK } recovery_case;
+static bool idle_during_recovery, estop_during_recovery;
 static jmp_buf frames_complete;
 static char frames[FRAME_COUNT][PROTOCOL_FRAME_MAX];
 
@@ -48,7 +50,10 @@ void Watchdog_ReportHeartbeat(watchdog_heartbeat_t task) { (void)task; }
 /* Advance the fixture after each loop, including polls with no DATA frame. */
 static void begin_phase(void)
 {
-    if (phase == FRAME_COUNT || (near_deadline && phase == ACK))
+    if (phase == FRAME_COUNT || (near_deadline && phase == ACK) ||
+        ((recovery_case == RETRIP_HEALTHY || recovery_case == RETRIP_FAULT) &&
+         phase == OFF_CURRENT_AFTER_ACK) ||
+        (recovery_case == OVERLONG_ACK && phase == STALE))
         longjmp(frames_complete, 1);
     command_pos = 0;
     now_ms = phase == ESTOP ? 500U : phase == EARLY_ACK ? 600U : phase * 500U;
@@ -100,6 +105,11 @@ bool UART2_TryReadByte(uint8_t *byte)
 {
     const char *command = phase == ESTOP ? "START\nACK\n" :
         (phase == EARLY_ACK || phase == ACK || phase == ACK_HIGH || phase == ACK_CLEAR) ? "ACK\n" : "";
+    if (recovery_case == OVERLONG_ACK) {
+        /* Overflow in one poll, then deliver the apparent ACK in the next. */
+        if (phase == EARLY_ACK) command = "XXXXXXXXXXXXXXXX";
+        if (phase == OFF_CURRENT_AFTER_ACK) command = "ACK\r\n";
+    }
     if (command[command_pos] == '\0') return false;
     *byte = (uint8_t)command[command_pos++];
     return true;
@@ -116,6 +126,7 @@ void UART2_SendBytes(const uint8_t *bytes, uint16_t length)
 {
     const char boot[] = "OSBAMS,BOOT,0.9.0-dev4,1\r\n";
     const char idle[] = "OSBAMS,STATE,IDLE\r\n";
+    const char estop[] = "OSBAMS,STATE,E_STOP\r\n";
     const char off_current[] = "OSBAMS,FAULT,LOAD_OFF_CURRENT\r\n";
     if (now_ms == 1000 && length == sizeof(off_current)-1 && !memcmp(bytes, off_current, length))
         off_current_fault_at_tick = true;
@@ -123,6 +134,12 @@ void UART2_SendBytes(const uint8_t *bytes, uint16_t length)
         identified_flag_map = true;
     if (phase == ACK_HIGH && length == sizeof(idle)-1 && !memcmp(bytes, idle, length))
         idle_on_bad_ack = true;
+    if (phase == EARLY_ACK || phase == OFF_CURRENT_AFTER_ACK) {
+        if (length == sizeof(idle)-1 && !memcmp(bytes, idle, length))
+            idle_during_recovery = true;
+        if (length == sizeof(estop)-1 && !memcmp(bytes, estop, length))
+            estop_during_recovery = true;
+    }
     if (length < 9 || memcmp(bytes, "OSBAMS,1,", 9) != 0) return;
     assert(length < sizeof(frames[phase]));
     assert(!Load_IsEnabled());
@@ -136,6 +153,13 @@ osbams_status_t AdcSafety_ReadVoltage_mV(int32_t *voltage)
 {
     if (phase == FEEDBACK_AND_ADC_FAIL) return OSBAMS_STATUS_TIMEOUT;
     *voltage = 40000;
+    if (recovery_case == RETRIP_HEALTHY || recovery_case == RETRIP_FAULT) {
+        if (phase == ESTOP) *voltage = 0; /* Latch a fault before ACK. */
+        if (phase == EARLY_ACK) {
+            GPIOA->IDR |= 1U; /* Trip during the fresh recovery acquisition. */
+            if (recovery_case == RETRIP_FAULT) *voltage = 0;
+        }
+    }
     return OSBAMS_STATUS_OK;
 }
 
@@ -271,6 +295,20 @@ static void check_diagnostics_and_sub_milliamp_sign(void)
     assert(!(reading.fault_mask & (1U << SENSOR_CH_POWER)) && reading.power_mw == -15);
 }
 
+static void reset_loop_fixture(void)
+{
+    phase = 0;
+    now_ms = 0;
+    next_tick_ms = 500;
+    near_tick_reads = 0;
+    off_current_fault_at_tick = ack_rejected = identified_flag_map = false;
+    idle_during_recovery = estop_during_recovery = false;
+    ack_conversion_read = false;
+    GPIOA->IDR = 0;
+    GPIOC->IDR = 1U << 9;
+    memset(frames, 0, sizeof(frames));
+}
+
 static void check_near_deadline_ack(bool healthy)
 {
     near_deadline = true;
@@ -288,12 +326,31 @@ static void check_near_deadline_ack(bool healthy)
 
     near_deadline = false;
     healthy_tick = false;
-    phase = 0;
-    now_ms = 0;
-    next_tick_ms = 500;
-    near_tick_reads = 0;
-    off_current_fault_at_tick = ack_rejected = identified_flag_map = false;
-    memset(frames, 0, sizeof(frames));
+    reset_loop_fixture();
+}
+
+static bool check_retrip_during_ack(bool evaluation_faults)
+{
+    recovery_case = evaluation_faults ? RETRIP_FAULT : RETRIP_HEALTHY;
+    if (setjmp(frames_complete) == 0) Firmware_Main();
+    bool passed = !idle_during_recovery && estop_during_recovery &&
+        TestController_GetState() == TEST_ESTOP && strstr(frames[EARLY_ACK], ",E_STOP,") &&
+        g_safety.fault_latched &&
+        g_safety.fault_timestamp_us == (evaluation_faults ? 600000U : 500000U);
+    recovery_case = NORMAL;
+    reset_loop_fixture();
+    return passed;
+}
+
+static bool check_overlong_ack(void)
+{
+    recovery_case = OVERLONG_ACK;
+    if (setjmp(frames_complete) == 0) Firmware_Main();
+    bool passed = !idle_during_recovery && frames[EARLY_ACK][0] == '\0' &&
+        strstr(frames[OFF_CURRENT_AFTER_ACK], ",E_STOP,") && strstr(frames[ACK], ",IDLE,");
+    recovery_case = NORMAL;
+    reset_loop_fixture();
+    return passed;
 }
 
 int main(int argc, char **argv)
@@ -301,7 +358,19 @@ int main(int argc, char **argv)
     check_frame_bounds();
     check_near_deadline_ack(true);
     check_near_deadline_ack(false);
-    GPIOC->IDR = 1U << 9;
+    unsigned failures = 0;
+    if (!check_retrip_during_ack(false)) {
+        fputs("FAIL E-stop re-trip during healthy ACK evaluation must block IDLE\n", stderr);
+        failures++;
+    }
+    if (!check_retrip_during_ack(true)) {
+        fputs("FAIL E-stop re-trip must take priority over a fresh evaluation fault\n", stderr);
+        failures++;
+    }
+    if (!check_overlong_ack()) {
+        fputs("FAIL overlong UART line must discard trailing ACK and accept the next standalone ACK\n", stderr);
+        failures++;
+    }
     if (setjmp(frames_complete) == 0) Firmware_Main();
     assert(phase == FRAME_COUNT);
     assert(ack_rejected);
@@ -330,7 +399,6 @@ int main(int argc, char **argv)
         [TEMP_NOT_FITTED] = { "TEMP_NOT_FITTED", "OSBAMS,1,19,9000,40000,-50,-2000,250,2,FAULT,404D\r\n" },
     };
 
-    unsigned failures = 0;
     if (!off_current_fault_at_tick) {
         fputs("FAIL missing LOAD_OFF_CURRENT fault at the 1000 ms tick after the 600 ms ACK\n", stderr);
         failures++;
