@@ -1,0 +1,210 @@
+{
+  "actuation": "DISABLED",
+  "blockers": [
+    {
+      "current_implementation": "No complete project exists beneath Hardware/Rev3 or Hardware/Rev3_Controller.",
+      "engineering_solution": "Recover the authenticated Rev.3 project or complete a reviewed redesign from the frozen requirements; do not copy Rev.2 and relabel it.",
+      "evidence": "Hardware/Rev3 and Hardware/Rev3_Controller (absent or incomplete)",
+      "id": "REV3-NATIVE-MISSING",
+      "requirement": "A complete native Rev.3 schematic and PCB must be source-controlled.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "Hardware/Rev3 and Hardware/Rev3_Controller (absent or incomplete)",
+      "status": "BLOCKED",
+      "validation_method": "Independent source review plus schematic/PCB parity check."
+    },
+    {
+      "current_implementation": "Detected KiCad CLI version 9.0.2; the local CLI cannot validate the committed KiCad 10 source.",
+      "engineering_solution": "Provide the pinned KiCad 10.x toolchain and rerun ERC, DRC, parity, and exports in a clean copy.",
+      "evidence": "Hardware/Rev2_Controller/BUILD_ENVIRONMENT.md and local kicad-cli version",
+      "id": "KICAD-TOOLCHAIN-INCOMPATIBLE",
+      "requirement": "ERC, DRC, export, and parity must run with the design's compatible KiCad 10 toolchain.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "Hardware/Rev2_Controller/BUILD_ENVIRONMENT.md and local kicad-cli version",
+      "status": "BLOCKED",
+      "validation_method": "Record kicad-cli version and successful command outputs."
+    },
+    {
+      "current_implementation": "ngspice is not available in the current environment; no fresh Rev.3 circuit simulation can be run.",
+      "engineering_solution": "Install/provide a reviewed simulator and models, or document each unmodellable case with an approved bench-test method.",
+      "evidence": "Tool discovery and Hardware/Rev2_Controller calculation sources",
+      "id": "NGSPICE-UNAVAILABLE",
+      "requirement": "Electrical safety cases require executable circuit models or an explicit bench-test disposition.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "Tool discovery and Hardware/Rev2_Controller calculation sources",
+      "status": "BLOCKED",
+      "validation_method": "Run the retained seven cases plus expanded fault cases and check numerical .meas assertions."
+    },
+    {
+      "current_implementation": "The requested /workspace/rev3-hardware-safety and e1d8a878... object are absent in this clone; the local Session 2 checkout is a different branch.",
+      "engineering_solution": "Obtain the exact handoff object/worktree and review it without substituting another branch.",
+      "evidence": "Requested hardware/safety path and commit (not present)",
+      "id": "SAFETY-HANDOFF-UNVERIFIED",
+      "requirement": "The supplied hardware/safety branch and commit must be available and reviewable before adopting its claims.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "Requested hardware/safety path and commit (not present)",
+      "status": "BLOCKED",
+      "validation_method": "git cat-file, branch, worktree, and clean-status verification."
+    },
+    {
+      "current_implementation": "Those exact packages/owner commit are not present; only earlier native references are available.",
+      "engineering_solution": "Recover the exact packages or obtain an approved replacement design input with provenance.",
+      "evidence": "docs/rev3 contracts and native-source inventory",
+      "id": "SOURCE-GAPS-J13-E005",
+      "requirement": "Exact J13 fitv5f/fitv5g packages and E005 L021 owner lineage must be source-authenticated.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "docs/rev3 contracts and native-source inventory",
+      "status": "BLOCKED",
+      "validation_method": "Independent source-map review and SHA-256 manifest."
+    },
+    {
+      "current_implementation": "Two-shunt/HO 50-S/INA238/K1-K2 architecture remains a proposal; no physical qualification is recorded.",
+      "engineering_solution": "Freeze operating requirements, complete the native design, verify ratings and protection, then run reviewed non-energized and physical tests at later gates.",
+      "evidence": "docs/rev3/contracts/02_ELECTRICAL_SAFETY_INTERFACES.md",
+      "id": "REV3-HARDWARE-QUALIFICATION",
+      "requirement": "Safety topology, sensors, ratings, calibration, and fault responses require independent electrical evidence.",
+      "reviewer": "Main integration (unreviewed)",
+      "source_files": "docs/rev3/contracts/02_ELECTRICAL_SAFETY_INTERFACES.md",
+      "status": "BLOCKED",
+      "validation_method": "Requirements traceability, simulation, ERC/DRC, first-article tests, and independent safety review."
+    }
+  ],
+  "decision": "NO-GO",
+  "gates": {
+    "A": {
+      "blocker_ids": [
+        "REV3-NATIVE-MISSING",
+        "KICAD-TOOLCHAIN-INCOMPATIBLE",
+        "NGSPICE-UNAVAILABLE",
+        "SAFETY-HANDOFF-UNVERIFIED",
+        "SOURCE-GAPS-J13-E005",
+        "REV3-HARDWARE-QUALIFICATION"
+      ],
+      "scope": "controlled prototype PCB fabrication readiness only",
+      "status": "BLOCKED"
+    },
+    "B": {
+      "blocker_ids": [
+        "GATE-A-REQUIRED",
+        "FIRST-ARTICLE-REQUIRED"
+      ],
+      "scope": "unpowered first-article commissioning",
+      "status": "BLOCKED"
+    },
+    "C": {
+      "blocker_ids": [
+        "GATE-B-REQUIRED",
+        "PHYSICAL-SAFETY-QUALIFICATION-REQUIRED"
+      ],
+      "scope": "energization and final hardware release",
+      "status": "BLOCKED"
+    }
+  },
+  "release_state": "FAIL / UNRELEASED",
+  "repository_root": "/workspace/OSBAMS/.worktrees/fabrication-readiness",
+  "schema": "osbams.rev3.fabrication-readiness.audit.v1",
+  "source_lineage": {
+    "rev2_native": {
+      "files": [
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/OSBAMS_Rev2_RC1.kicad_pro",
+          "present": true,
+          "sha256": "38999659e2a382963d6c6fa429f0028844eb5b1965195964e76dff35b16383f8",
+          "size_bytes": 18488
+        },
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/OSBAMS_Rev2_RC1.kicad_sch",
+          "present": true,
+          "sha256": "853efc5fd7637107a2041f706378fa2380e57da04079f51ed29622989bc0bc6e",
+          "size_bytes": 8593
+        },
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/OSBAMS_Rev2_RC1.kicad_pcb",
+          "present": true,
+          "sha256": "c3f53157ba0b51f7a6d00ddf8dabb6c9ca2fbc21b788a4cda76c4286407ad648",
+          "size_bytes": 1948832
+        },
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/ERC_REPORT.rpt",
+          "present": true,
+          "sha256": "382254185fee053b93a2914366582ee7e464c56bdcad5e2c3ce5b9f3567e6a94",
+          "size_bytes": 655
+        },
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/DRC_REPORT.rpt",
+          "present": true,
+          "sha256": "cbe2b70d2e1bcb5fd0f548417db585d7ce33c6f1486c2ddc1f8a031174221abf",
+          "size_bytes": 510
+        },
+        {
+          "path": "Hardware/Rev2_Controller/OSBAMS_Rev2_RELEASE_CANDIDATE_1/NETLIST_CHECK.txt",
+          "present": true,
+          "sha256": "4020b988dbe28386b5776f3cc2ab5eb6fd33d0b408a76777b3c60009676e4560",
+          "size_bytes": 1280
+        }
+      ],
+      "status": "AVAILABLE_REFERENCE_ONLY"
+    },
+    "rev3_contracts": {
+      "files": [
+        {
+          "path": "docs/rev3/contracts/00_INDEX.md",
+          "present": true,
+          "sha256": "25e04b3c78f047ba41ebe83ae86b02934c4d3690df396697c52724ab3b44c4a8",
+          "size_bytes": 2568
+        },
+        {
+          "path": "docs/rev3/contracts/01_SYSTEM_REQUIREMENTS.md",
+          "present": true,
+          "sha256": "f7c0d04ca05221a7411c4a0d587c8e2dd442c1b3b15759f972ea03aa1f1712e0",
+          "size_bytes": 1467
+        },
+        {
+          "path": "docs/rev3/contracts/02_ELECTRICAL_SAFETY_INTERFACES.md",
+          "present": true,
+          "sha256": "a0693c60a25708123b276e49ed66beb7452fe31d48d700e459104d81d9fdc25c",
+          "size_bytes": 1580
+        },
+        {
+          "path": "docs/rev3/contracts/03_PCB_PIN_ASSIGNMENTS.md",
+          "present": true,
+          "sha256": "698dac4797d9ebc0191339b9c42f393458980878fbd5c33cf78564c6291b33f9",
+          "size_bytes": 1241
+        },
+        {
+          "path": "docs/rev3/contracts/04_STM32_SENSOR_MAPPING.md",
+          "present": true,
+          "sha256": "20dc9ebd70b000dddd7d30c1363916172893a701cb73819c51dc06e48021ea7b",
+          "size_bytes": 1071
+        },
+        {
+          "path": "docs/rev3/contracts/05_TELEMETRY_SCHEMA.md",
+          "present": true,
+          "sha256": "f88305398408923fb408f7e1571e360a659f385536e12e09b7e6a1fdad0be5aa",
+          "size_bytes": 1324
+        },
+        {
+          "path": "docs/rev3/contracts/09_FAULT_COVERAGE_RELEASE_GATES.md",
+          "present": true,
+          "sha256": "ea91ba33abf3c95df57e9fe4a9a3c7276fa296fc0bdbd87dae51cc79c33768cb",
+          "size_bytes": 1285
+        },
+        {
+          "path": "docs/rev3/contracts/10_INTERFACE_HANDOFFS.md",
+          "present": true,
+          "sha256": "e20eeee00e993f67c933e1fbc6c3153fa6a90cc4acc8754d3b714ae0449b3f7d",
+          "size_bytes": 2171
+        }
+      ],
+      "status": "AVAILABLE"
+    },
+    "rev3_native": {
+      "projects": [],
+      "status": "MISSING"
+    }
+  },
+  "toolchain": {
+    "kicad_cli_version": "9.0.2",
+    "kicad_major_compatible": false,
+    "ngspice_available": false
+  }
+}
