@@ -37,9 +37,9 @@ Session 2 should answer each item with an exact source revision, manufacturer da
    - For INA238/shunts, Hall sensing, pack voltage and temperature, provide exact device/MPN, supply/reference domain, address, shunt value/tolerance, input protection, calibration identity, and common-cause limitations.
    - `TEMP_A/B` and PANR-342 remain observational only until the separate electrical/firmware decision is accepted; this request does not retire TC74 or authorize PC0/PC1.
 
-8. **Error-budget reconciliation**
-   - Recompute the PANR-342 divider rows from the stated assumptions before freeze. At 25 °C, with `R_NTC = 10 kΩ ±2%`, `R_TOP = 10 kΩ ±0.1%`, `ADC_FS = 4095`, and independent `±5 LSB`, the direct divider calculation gives approximately `2020.80…2073.80` codes: `9800/(9800+10010)*4095 - 5` through `10200/(10200+9990)*4095 + 5`.
-   - Reconcile this with the published `2037.25…2057.75` row, identify the original calculation's assumption, label any nominal-only or conditional result, and regenerate all affected temperature rows and guard comparisons. Do not freeze the error budget while the published table and stated tolerances disagree.
+8. **Error-budget reconciliation — numerical sub-finding closed**
+   - Session 2 successor `3b39d5ced3b91f0cd2d2ca3ab87939b34804ea02` now publishes the corrected generated table. Independent review `01a22f19-2fd8-7686-b936-477fd6a91172` matched the complete CSV, computed all eight corners for seven temperature rows, and exited 0. At 25 °C, `2047.50` nominal and `2020.80…2073.80` worst-case now agree with the stated `R_NTC = 10 kΩ ±2%`, `R_TOP = 10 kΩ ±0.1%`, `ADC_FS = 4095`, and independent `±5 LSB` assumptions.
+   - This closes only the arithmetic/table discrepancy. Guard-threshold qualification, reference monitoring, full curve/B tolerance, resistor temperature coefficient, cable/ESD leakage, ADC settling, calibration, physical insulation, and all hardware/CAD gates remain open and must not be inferred from the corrected table.
 
 ## Session 3 work that is authorized now
 
